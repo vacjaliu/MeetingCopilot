@@ -11,7 +11,7 @@
  * surfaces so text stays readable over arbitrary desktop content. */
 :root {
   /* answer-body font size (right pane only; ui.fontScale) */
-  --answer-font-size: 16px;
+  --answer-font-size: 13px;
   --window-bg-opacity: 0.94;
 
   --app-bg: rgba(22, 26, 34, var(--window-bg-opacity));
@@ -79,13 +79,6 @@
 
   --hud-text: #cfd5e1;
   --scrollbar: rgba(255, 255, 255, 0.15);
-}
-
-:root[data-font-scale='small'] {
-  --answer-font-size: 13px;
-}
-:root[data-font-scale='large'] {
-  --answer-font-size: 19px;
 }
 
 :root[data-theme='light'] {

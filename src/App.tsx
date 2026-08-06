@@ -23,6 +23,7 @@ import { answerTurnLabel, shouldAutoAnswer } from '../shared/answerOrigin';
 import { selectInterviewMaterials } from '../shared/sceneContext';
 import { recordingPrimaryLabel } from '../shared/recordingPresentation';
 import { deriveConversationTitle } from '../shared/sessionPresentation';
+import { answerFontSize } from '../shared/typography';
 import { LoopbackCapture } from './audio/loopbackCapture';
 import { MicCapture, listMics } from './audio/micCapture';
 import { TranscriptPanel } from './components/TranscriptPanel';
@@ -443,6 +444,7 @@ export function App() {
     const ui = settings?.ui;
     if (!ui) return;
     document.documentElement.dataset.fontScale = ui.fontScale ?? 'medium';
+    document.documentElement.style.setProperty('--answer-font-size', answerFontSize(ui.fontScale));
     document.documentElement.style.setProperty('--window-bg-opacity', String(ui.opacity ?? 0.94));
     const apply = () => {
       const mode = ui.theme ?? 'dark';
