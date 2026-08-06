@@ -14,6 +14,8 @@ import {
   type RecordingInfo,
   type SessionsFile,
   type SettingsPatch,
+  type TranscriptAuditRequest,
+  type TranscriptAuditResult,
   type VisionAskPayload,
 } from '../shared/protocol';
 
@@ -36,6 +38,7 @@ export interface McApi {
   pauseRecording(): Promise<RecordingInfo | null>;
   resumeRecording(): Promise<RecordingInfo | null>;
   stopRecording(input?: { error?: string }): Promise<RecordingInfo | null>;
+  appendTranscriptAudit(input: TranscriptAuditRequest): Promise<TranscriptAuditResult>;
   runRecordingHook(input: RecordingHookRequest): Promise<RecordingHookResult>;
   warnRecording(message: string, inputId?: string): void;
   pickRecordingDir(): Promise<string | null>;
@@ -88,6 +91,7 @@ const api: McApi = {
   pauseRecording: () => ipcRenderer.invoke(IPC.recordingPause),
   resumeRecording: () => ipcRenderer.invoke(IPC.recordingResume),
   stopRecording: (input) => ipcRenderer.invoke(IPC.recordingStop, input),
+  appendTranscriptAudit: (input) => ipcRenderer.invoke(IPC.recordingTranscriptAudit, input),
   runRecordingHook: (input) => ipcRenderer.invoke(IPC.recordingHookRun, input),
   warnRecording: (message, inputId) => ipcRenderer.send(IPC.recordingWarn, message, inputId),
   pickRecordingDir: () => ipcRenderer.invoke(IPC.recordingPickDir),

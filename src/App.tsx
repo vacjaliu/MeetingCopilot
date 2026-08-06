@@ -21,6 +21,8 @@ import {
 } from '../shared/transcript';
 import { answerTurnLabel, shouldAutoAnswer } from '../shared/answerOrigin';
 import { selectInterviewMaterials } from '../shared/sceneContext';
+import { recordingPrimaryLabel } from '../shared/recordingPresentation';
+import { deriveConversationTitle } from '../shared/sessionPresentation';
 import { LoopbackCapture } from './audio/loopbackCapture';
 import { MicCapture, listMics } from './audio/micCapture';
 import { TranscriptPanel } from './components/TranscriptPanel';
@@ -64,13 +66,6 @@ function migrateKbSlots(s: StoredSession, fallbackName: string): StoredSession {
   return { ...rest, resumeName: kbName ?? fallbackName, resumeText: kbText };
 }
 
-/** first-question topic → a short session title */
-function deriveName(text: string, fallback: string): string {
-  const t = text.replace(/\s+/g, ' ').trim();
-  if (!t) return fallback;
-  return t.length > 14 ? t.slice(0, 14) + '…' : t;
-}
-
 export function App() {
   const [settings, setSettings] = useState<PublicSettings | null>(null);
   const [asr, setAsr] = useState<AsrUiState>({ phase: 'loading', workerState: 'loading' });
@@ -83,6 +78,7 @@ export function App() {
   const [audioApps, setAudioApps] = useState<CaptureAppInfo[]>([]);
   const [recordingInfo, setRecordingInfo] = useState<RecordingInfo | null>(null);
   const [recordingNotice, setRecordingNotice] = useState<string | null>(null);
+  const [transcriptNotice, setTranscriptNotice] = useState<string | null>(null);
   const [partials, setPartials] = useState<Record<string, { text: string; speaker: 'them' | 'me'; source?: AudioSourceRef }>>({});
   const [sessions, setSessions] = useState<StoredSession[]>([]);
   const [currentId, setCurrentId] = useState<string>('');
@@ -97,6 +93,7 @@ export function App() {
   const requestSessionRef = useRef(new Map<string, string>());
   const loaded = useRef(false);
   const captureStateRef = useRef(captureState);
+  const activeRecordingRef = useRef<RecordingInfo | null>(null);
 
   // UI language: settings-driven; ref mirror so stable callbacks stay fresh
   const t = getDict(settings?.ui.lang);
@@ -181,7 +178,7 @@ export function App() {
     (sid: string, text?: string) => {
       if (!text?.trim()) return;
       patchSession(sid, (s) =>
-        s.titled ? s : { ...s, name: deriveName(text, tRef.current.app.newSession), titled: true },
+        s.titled ? s : { ...s, name: deriveConversationTitle(text, tRef.current.app.newSession), titled: true },
       );
     },
     [patchSession],
@@ -221,15 +218,15 @@ export function App() {
         source: resolvedOrigin?.source,
       });
       requestSessionRef.current.set(requestId, sid);
-      if (mode === 'segment' || mode === 'free') maybeTitle(sid, text);
+      if (mode !== 'translate') maybeTitle(sid, text);
       const material = mode === 'translate' ? {} : currentMaterial();
       const payload: LlmAskPayload = {
         requestId,
         sessionId: sid,
         sessionName:
-          activeSession?.titled || (mode !== 'segment' && mode !== 'free')
+          activeSession?.titled || mode === 'translate'
             ? activeSession?.name
-            : deriveName(text ?? '', activeSession?.name ?? tRef.current.app.newSession),
+            : deriveConversationTitle(text ?? '', activeSession?.name ?? tRef.current.app.newSession),
         codexThreadId: activeSession?.codexThreadId,
         mode,
         question: mode === 'free' ? undefined : question,
@@ -336,7 +333,11 @@ export function App() {
           p95: percentile(e2eSamples.current, 95),
           count: e2eSamples.current.length,
         });
-        const sid = currentIdRef.current;
+        const linkedRecording = activeRecordingRef.current;
+        const archive = linkedRecording
+          ? { runId: linkedRecording.runId, sessionId: linkedRecording.sessionId }
+          : undefined;
+        const sid = archive?.sessionId ?? currentIdRef.current;
         setSessions((list) =>
           list.map((s) =>
             s.id === sid
@@ -347,6 +348,8 @@ export function App() {
                     // duplicating ids inside a persisted session
                     id: nextSegmentId(s.segments ?? []),
                     text: ev.text,
+                    originalText: ev.text,
+                    archive,
                     lang: ev.lang,
                     speaker: ev.speaker,
                     source: ev.source,
@@ -404,11 +407,16 @@ export function App() {
     const offRecording = window.mc.onRecordingEvent((event) => {
       if (event.kind === 'started') {
         setRecordingInfo(event.info);
+        activeRecordingRef.current = event.info;
         setRecordingNotice(null);
       } else if (event.kind === 'stopped' || event.kind === 'recovered') {
         setRecordingInfo(event.info);
+        if (event.kind === 'stopped') activeRecordingRef.current = null;
       } else {
-        if (event.info) setRecordingInfo(event.info);
+        if (event.info) {
+          setRecordingInfo(event.info);
+          if (event.info.status === 'failed') activeRecordingRef.current = null;
+        }
         if ('message' in event) setRecordingNotice(event.message);
       }
     });
@@ -455,6 +463,12 @@ export function App() {
     const t = setTimeout(() => setKbNotice(null), 8000);
     return () => clearTimeout(t);
   }, [kbNotice]);
+
+  useEffect(() => {
+    if (!transcriptNotice) return;
+    const timer = setTimeout(() => setTranscriptNotice(null), 9000);
+    return () => clearTimeout(timer);
+  }, [transcriptNotice]);
 
   // switching sessions swaps the material → prefix dirty (reheats if capturing)
   useEffect(() => {
@@ -548,13 +562,21 @@ export function App() {
       if (previous !== 'paused' && cfg.recording.enabled && session) {
         const info = await window.mc.startRecording({ sessionId: session.id, sessionName: session.name });
         archiveStarted = !!info;
-        if (info) setRecordingInfo(info);
+        if (info) {
+          setRecordingInfo(info);
+          activeRecordingRef.current = info;
+        }
+      } else if (previous !== 'paused') {
+        activeRecordingRef.current = null;
       }
       const started = await startConfiguredInputs(inputs);
       if (started === 0) throw new Error('所有音频输入均启动失败');
       if (previous === 'paused' && archiveStarted) {
         const info = await window.mc.resumeRecording();
-        if (info) setRecordingInfo(info);
+        if (info) {
+          setRecordingInfo(info);
+          activeRecordingRef.current = info;
+        }
       }
       window.mc.captureStarted();
       setCaptureState('recording');
@@ -564,6 +586,7 @@ export function App() {
     } catch (error) {
       await stopInputCaptures();
       if (archiveStarted && previous !== 'paused') await window.mc.stopRecording({ error: (error as Error).message });
+      if (previous !== 'paused') activeRecordingRef.current = null;
       const message = tRef.current.app.captureStartFail((error as Error).message);
       setAsr((s) => ({ ...s, lastError: message }));
       setCaptureState(previous === 'paused' ? 'paused' : 'idle');
@@ -579,7 +602,9 @@ export function App() {
     setRecordingNotice('等待最终转写…');
     await window.mc.captureStopped();
     const info = await window.mc.pauseRecording();
-    if (info) setRecordingInfo(info);
+    if (info) {
+      setRecordingInfo(info);
+    }
     setCaptureState('paused');
     captureStateRef.current = 'paused';
   }, [stopInputCaptures]);
@@ -590,12 +615,15 @@ export function App() {
     setRecordingNotice('等待最终转写…');
     await window.mc.captureStopped();
     const info = await window.mc.stopRecording();
-    if (info) setRecordingInfo(info);
+    if (info) {
+      setRecordingInfo(info);
+    }
+    activeRecordingRef.current = null;
     setCaptureState('idle');
     captureStateRef.current = 'idle';
     const cfg = settingsRef.current;
     if (!info || info.status !== 'stopped' || !cfg?.recording.codexHook?.enabled) return;
-    const session = sessionsRef.current.find((item) => item.id === currentIdRef.current);
+    const session = sessionsRef.current.find((item) => item.id === info.sessionId);
     if (!session) return;
     const turnId = `hook-${info.runId}`;
     appendTurn(session.id, {
@@ -664,6 +692,64 @@ export function App() {
     [setSeg],
   );
 
+  const appendTranscriptAudit = useCallback(async (
+    seg: TranscriptSegment,
+    action:
+      | { kind: 'revision'; previousText: string; revisedText: string }
+      | { kind: 'annotation'; annotationId: string; text: string },
+    occurredAt: number,
+  ) => {
+    if (!seg.archive) {
+      setTranscriptNotice(tRef.current.transcript.unlinkedWarning);
+      return;
+    }
+    const result = await window.mc.appendTranscriptAudit({
+      archive: seg.archive,
+      segment: {
+        id: seg.id,
+        wallStartTs: seg.startTs,
+        wallEndTs: seg.endTs,
+        speaker: seg.speaker ?? 'them',
+        source: seg.source,
+        originalText: seg.originalText ?? seg.text,
+      },
+      action,
+      occurredAt,
+    });
+    setTranscriptNotice(result.appended ? tRef.current.transcript.scriptUpdated : result.warning ?? tRef.current.transcript.unlinkedWarning);
+  }, []);
+
+  const editTranscriptSegment = useCallback((seg: TranscriptSegment, value: string) => {
+    const text = value.trim();
+    if (!text || text === seg.text) return;
+    const occurredAt = Date.now();
+    setSeg(seg.id, {
+      text,
+      originalText: seg.originalText ?? seg.text,
+      revisedAt: occurredAt,
+      translation: undefined,
+      translating: false,
+    });
+    void appendTranscriptAudit(seg, {
+      kind: 'revision',
+      previousText: seg.text,
+      revisedText: text,
+    }, occurredAt);
+  }, [appendTranscriptAudit, setSeg]);
+
+  const annotateTranscriptSegment = useCallback((seg: TranscriptSegment, value: string) => {
+    const text = value.trim();
+    if (!text) return;
+    const createdAt = Date.now();
+    const annotation = { id: uid('note'), text, createdAt };
+    setSeg(seg.id, { annotations: [...(seg.annotations ?? []), annotation] });
+    void appendTranscriptAudit(seg, {
+      kind: 'annotation',
+      annotationId: annotation.id,
+      text,
+    }, createdAt);
+  }, [appendTranscriptAudit, setSeg]);
+
   const toggleAnswerLang = useCallback(async () => {
     if (!settings) return;
     const next: AnswerLang = settings.llm.answerLang === 'chinese' ? 'english' : 'chinese';
@@ -704,6 +790,10 @@ export function App() {
   }, []);
 
   const deleteSession = useCallback((id: string) => {
+    if (activeRecordingRef.current?.sessionId === id) {
+      setTranscriptNotice(tRef.current.answer.deleteRecordingSession);
+      return;
+    }
     setSessions((list) => {
       const next = list.filter((s) => s.id !== id);
       if (next.length === 0) {
@@ -775,25 +865,29 @@ export function App() {
             className="btn btn-record"
             onClick={() => void startCapture()}
             disabled={asr.phase !== 'ready' || captureStarting || captureState === 'recording'}
-            title={captureState === 'paused' ? '继续录音' : t.titlebar.startTitle}
+            title={captureState === 'paused' ? t.titlebar.resumeTitle : t.titlebar.startTitle}
           >
-            {captureStarting ? '…' : '●'}
+            <span className="record-dot" aria-hidden="true">●</span>
+            {recordingPrimaryLabel(
+              captureStarting ? 'starting' : captureState,
+              settings?.ui.lang === 'en' ? 'en' : 'zh',
+            )}
           </button>
           <button
             className="btn"
             onClick={() => void pauseCapture()}
             disabled={captureState !== 'recording'}
-            title="暂停录音"
+            title={t.titlebar.pauseTitle}
           >
-            ⏸
+            {t.titlebar.pause}
           </button>
           <button
             className="btn"
             onClick={() => void stopCapture()}
             disabled={captureState === 'idle' || captureState === 'starting'}
-            title="停止录音"
+            title={t.titlebar.stopTitle}
           >
-            ■
+            {t.titlebar.stop}
           </button>
           <button className="btn" onClick={() => setShowSettings((v) => !v)} title={t.titlebar.settingsTitle}>
             ⚙
@@ -836,7 +930,10 @@ export function App() {
           partials={partials}
           onAsk={(text, source, speaker) => askLlm('segment', text, { source, speaker })}
           onTranslate={translateSegment}
+          onEdit={editTranscriptSegment}
+          onAnnotate={annotateTranscriptSegment}
           onClear={clearTranscript}
+          notice={transcriptNotice}
         />
         <AnswerSession
           sessions={sessions}
@@ -851,7 +948,6 @@ export function App() {
           onDelete={deleteSession}
           onRename={renameSession}
           onCancel={cancelTurn}
-          onClear={() => patchSession(currentIdRef.current, (s) => ({ ...s, turns: [] }))}
           onFreeAsk={(q) => askLlm('free', q)}
           onShotAsk={askShot}
         />

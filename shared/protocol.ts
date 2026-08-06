@@ -60,6 +60,7 @@ export interface RecordingSettings {
 
 export interface RecordingInfo {
   runId: string;
+  sessionId: string;
   dir: string;
   startedAt: number;
   endedAt?: number;
@@ -87,6 +88,27 @@ export interface RecordingHookResult {
 export type RecordingEvent =
   | { kind: 'started' | 'paused' | 'resumed' | 'stopped' | 'recovered'; info: RecordingInfo }
   | { kind: 'warning' | 'error'; message: string; info?: RecordingInfo };
+
+export interface TranscriptAuditRequest {
+  archive: import('./transcript').TranscriptArchiveLink;
+  segment: {
+    id: number;
+    wallStartTs: number;
+    wallEndTs: number;
+    speaker: Speaker;
+    source?: AudioSourceRef;
+    originalText: string;
+  };
+  action:
+    | { kind: 'revision'; previousText: string; revisedText: string }
+    | { kind: 'annotation'; annotationId: string; text: string };
+  occurredAt: number;
+}
+
+export interface TranscriptAuditResult {
+  appended: boolean;
+  warning?: string;
+}
 
 export interface SettingsFile {
   version: 1;
@@ -422,6 +444,8 @@ export const IPC = {
   recordingResume: 'recording:resume',
   /** invoke: ({error?}) => RecordingInfo|null */
   recordingStop: 'recording:stop',
+  /** invoke: TranscriptAuditRequest => TranscriptAuditResult */
+  recordingTranscriptAudit: 'recording:transcript-audit',
   /** invoke: RecordingHookRequest => RecordingHookResult */
   recordingHookRun: 'recording:hook-run',
   /** send: (message) — persist a non-fatal capture warning in the manifest */

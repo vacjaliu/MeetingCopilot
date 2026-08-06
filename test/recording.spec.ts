@@ -193,4 +193,56 @@ describe('RecordingArchiveManager', () => {
     manager.stop(2000);
     expect(manager.beginHook(run.runId)).toBe(false);
   });
+
+  it('appends human revisions and annotations after restart without accepting a renderer path', () => {
+    const manager = new RecordingArchiveManager(dir);
+    const run = manager.start({ sessionId: 's1', sessionName: '人工记录', startedAt: 10_000 });
+    manager.handleAsrEvent(segment('识别原文', 'them', 10_500, 11_000, 'Chrome'));
+    manager.stop(12_000);
+
+    // A fresh manager proves that the run index survives an app restart.
+    const restarted = new RecordingArchiveManager(dir);
+    const common = {
+      archive: { runId: run.runId, sessionId: 's1' },
+      segment: {
+        id: 7,
+        wallStartTs: 10_500,
+        wallEndTs: 11_000,
+        speaker: 'them' as const,
+        source: { kind: 'application' as const, label: 'Chrome' },
+        originalText: '识别原文',
+      },
+    };
+    expect(restarted.appendTranscriptAudit({
+      ...common,
+      occurredAt: 13_000,
+      action: { kind: 'revision', previousText: '识别原文', revisedText: '人工修订文本' },
+    })).toEqual({ appended: true });
+    expect(restarted.appendTranscriptAudit({
+      ...common,
+      occurredAt: 14_000,
+      action: { kind: 'annotation', annotationId: 'note-1', text: '这是重点' },
+    })).toEqual({ appended: true });
+
+    const records = readFileSync(join(run.dir, 'transcript.jsonl'), 'utf8')
+      .trim().split('\n').map((line) => JSON.parse(line));
+    expect(records.map((record) => record.eventType)).toEqual([undefined, 'revision', 'annotation']);
+    expect(records[0].text).toBe('识别原文');
+    expect(records[1]).toMatchObject({ originalText: '识别原文', revisedText: '人工修订文本' });
+    expect(records[2]).toMatchObject({ originalText: '识别原文', text: '这是重点' });
+    const markdown = readFileSync(join(run.dir, 'transcript.md'), 'utf8');
+    expect(markdown).toContain('Chrome：识别原文');
+    expect(markdown).toContain('[人工修订 @');
+    expect(markdown).toContain('人工修订文本');
+    expect(markdown).toContain('> 原识别：识别原文');
+    expect(markdown).toContain('[人工批注 @');
+    expect(markdown).toContain('这是重点');
+
+    expect(restarted.appendTranscriptAudit({
+      ...common,
+      archive: { runId: run.runId, sessionId: 'another-session' },
+      occurredAt: 15_000,
+      action: { kind: 'annotation', annotationId: 'note-2', text: '不能写入' },
+    })).toMatchObject({ appended: false });
+  });
 });

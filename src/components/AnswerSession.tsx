@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AnswerLang, AudioSourceRef, Speaker, StoredSession } from '../../shared/protocol';
+import { conversationListLabel } from '../../shared/sessionPresentation';
 import { useT } from '../i18n';
 
 export type TurnKind = 'segment' | 'continuous' | 'free' | 'translate' | 'vision' | 'hook';
@@ -15,12 +16,7 @@ export interface AnswerTurn {
   source?: AudioSourceRef;
 }
 
-/**
- * 智能体 conversation panel (R4) with a multi-session bar. Answers ACCUMULATE
- * as a scrolling session (never replaced); each meeting is its own session
- * with its own knowledge base. Screenshot Q&A is always discoverable; provider
- * setup errors are returned in-band by the main process.
- */
+/** Answers accumulate per conversation; screenshot Q&A stays permanently visible. */
 export function AnswerSession({
   sessions,
   currentId,
@@ -34,7 +30,6 @@ export function AnswerSession({
   onDelete,
   onRename,
   onCancel,
-  onClear,
   onFreeAsk,
   onShotAsk,
 }: {
@@ -50,21 +45,48 @@ export function AnswerSession({
   onDelete: (id: string) => void;
   onRename: (id: string, name: string) => void;
   onCancel: (id: string) => void;
-  onClear: () => void;
   onFreeAsk: (question: string) => void;
   onShotAsk: (question: string, imageDataUrl?: string) => void;
 }) {
   const t = useT();
   const boxRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const inputRef = useRef<HTMLInputElement>(null);
-  const [editing, setEditing] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [nameDraft, setNameDraft] = useState('');
-  const currentName = sessions.find((s) => s.id === currentId)?.name ?? '';
+  const currentName = sessions.find((s) => s.id === currentId)?.name ?? t.app.newSession;
 
   useEffect(() => {
     if (stick.current && boxRef.current) boxRef.current.scrollTop = boxRef.current.scrollHeight;
   });
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (!menuRef.current?.contains(event.target as Node)) {
+        setMenuOpen(false);
+        setEditingId(null);
+        setNameDraft('');
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      if (editingId) {
+        setEditingId(null);
+        setNameDraft('');
+      } else {
+        setMenuOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [editingId, menuOpen]);
 
   const onScroll = () => {
     const el = boxRef.current;
@@ -79,58 +101,112 @@ export function AnswerSession({
     if (inputRef.current) inputRef.current.value = '';
   };
 
+  const saveName = (id: string) => {
+    const name = nameDraft.trim();
+    if (name) onRename(id, name);
+    setEditingId(null);
+    setNameDraft('');
+  };
+
   return (
     <section className="pane pane-answer">
       <header className="pane-head session-bar">
-        {editing ? (
-          <input
-            className="session-select"
-            autoFocus
-            value={nameDraft}
-            onChange={(e) => setNameDraft(e.target.value)}
-            onBlur={() => {
-              onRename(currentId, nameDraft);
-              setEditing(false);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                onRename(currentId, nameDraft);
-                setEditing(false);
-              } else if (e.key === 'Escape') {
-                setEditing(false);
-              }
-            }}
-          />
-        ) : (
-          <select
-            className="session-select"
-            value={currentId}
-            onChange={(e) => onSwitch(e.target.value)}
+        <div className="session-menu-anchor" ref={menuRef}>
+          <button
+            className="btn btn-sm session-name-button"
+            aria-haspopup="dialog"
+            aria-expanded={menuOpen}
             title={t.answer.switchTitle}
+            onClick={() => setMenuOpen((open) => !open)}
           >
-            {sessions.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
-              </option>
-            ))}
-          </select>
-        )}
-        <button
-          className="btn btn-sm"
-          onClick={() => {
-            setNameDraft(currentName);
-            setEditing(true);
-          }}
-          title={t.answer.renameTitle}
-        >
-          ✎
-        </button>
-        <button className="btn btn-sm" onClick={onNew} title={t.answer.newTitle}>
-          ＋
-        </button>
-        <button className="btn btn-sm" onClick={() => onDelete(currentId)} title={t.answer.deleteTitle}>
-          🗑
-        </button>
+            {currentName}
+            <span aria-hidden="true">⌄</span>
+          </button>
+          {menuOpen && (
+            <div className="conversation-popover" role="dialog" aria-label={t.answer.conversationList}>
+              <div className="conversation-popover-title">{t.answer.conversationList}</div>
+              <div className="conversation-list">
+                {sessions.map((session) => (
+                  <div
+                    key={session.id}
+                    className={`conversation-row ${session.id === currentId ? 'is-current' : ''}`}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => {
+                      if (editingId) return;
+                      onSwitch(session.id);
+                      setMenuOpen(false);
+                    }}
+                    onKeyDown={(event) => {
+                      if ((event.key === 'Enter' || event.key === ' ') && !editingId) {
+                        event.preventDefault();
+                        onSwitch(session.id);
+                        setMenuOpen(false);
+                      }
+                    }}
+                  >
+                    {editingId === session.id ? (
+                      <input
+                        className="conversation-name-input"
+                        autoFocus
+                        value={nameDraft}
+                        aria-label={t.answer.renameTitle}
+                        onClick={(event) => event.stopPropagation()}
+                        onChange={(event) => setNameDraft(event.target.value)}
+                        onKeyDown={(event) => {
+                          event.stopPropagation();
+                          if (event.key === 'Enter') saveName(session.id);
+                          if (event.key === 'Escape') {
+                            setEditingId(null);
+                            setNameDraft('');
+                          }
+                        }}
+                      />
+                    ) : (
+                      <span className="conversation-row-label" title={conversationListLabel(session, t.locale)}>
+                        {conversationListLabel(session, t.locale)}
+                      </span>
+                    )}
+                    <span className="conversation-row-actions">
+                      {editingId === session.id ? (
+                        <>
+                          <button className="btn btn-sm" onClick={(event) => { event.stopPropagation(); saveName(session.id); }}>
+                            {t.answer.saveTitle}
+                          </button>
+                          <button className="btn btn-sm" onClick={(event) => { event.stopPropagation(); setEditingId(null); setNameDraft(''); }}>
+                            {t.answer.cancelTitle}
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <button
+                            className="btn btn-sm"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              setEditingId(session.id);
+                              setNameDraft(session.name);
+                            }}
+                          >
+                            {t.answer.modifyTitle}
+                          </button>
+                          <button
+                            className="btn btn-sm btn-danger-quiet"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              if (window.confirm(t.answer.deleteConfirm(session.name))) onDelete(session.id);
+                            }}
+                          >
+                            {t.answer.deleteAction}
+                          </button>
+                        </>
+                      )}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
         <button
           className={continuous ? 'btn btn-sm btn-on' : 'btn btn-sm'}
           onClick={onToggleContinuous}
@@ -141,28 +217,21 @@ export function AnswerSession({
         <button className="btn btn-sm" onClick={onToggleAnswerLang} title={t.titlebar.answerLangTitle}>
           {t.titlebar.answerLang(answerLang === 'english')}
         </button>
-        <span className="session-spacer" />
-        <button className="btn btn-sm" onClick={onClear} title={t.answer.clearTitle}>
-          {t.answer.clear}
+        <button className="btn btn-sm" onClick={onNew} title={t.answer.newTitle}>
+          {t.answer.newConversation}
         </button>
       </header>
       <div className="session" ref={boxRef} onScroll={onScroll}>
         {turns.length === 0 ? (
-          <div className="pane-empty">
-            {t.answer.empty}
-          </div>
+          <div className="pane-empty">{t.answer.empty}</div>
         ) : (
           turns.map((turn) => (
             <div key={turn.id} className={`turn turn-${turn.kind}`}>
               <div className="turn-head">
                 <span className="turn-tag">{t.answer.kindTag[turn.kind]}</span>
-                <span className="turn-label" title={turn.label}>
-                  {turn.label}
-                </span>
+                <span className="turn-label" title={turn.label}>{turn.label}</span>
                 {turn.status === 'streaming' ? (
-                  <button className="btn btn-sm" onClick={() => onCancel(turn.id)}>
-                    {t.answer.stop}
-                  </button>
+                  <button className="btn btn-sm" onClick={() => onCancel(turn.id)}>{t.answer.stop}</button>
                 ) : (
                   <button
                     className="btn btn-sm"
@@ -190,21 +259,19 @@ export function AnswerSession({
       <div className="answer-input">
         <input
           ref={inputRef}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.nativeEvent.isComposing) submit();
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && !event.nativeEvent.isComposing) submit();
           }}
           placeholder={t.answer.freePlaceholder}
         />
-        <button className="btn btn-primary" onClick={submit}>
-          {t.answer.ask}
-        </button>
+        <button className="btn btn-primary" onClick={submit}>{t.answer.ask}</button>
         <button
           className="btn"
           title={t.answer.shotTitle}
           onClick={async () => {
             const q = inputRef.current?.value.trim() ?? '';
             const img = await window.mc.pickRegion();
-            if (!img) return; // cancelled
+            if (!img) return;
             if (inputRef.current) inputRef.current.value = '';
             onShotAsk(q, img);
           }}

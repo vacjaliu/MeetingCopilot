@@ -25,18 +25,28 @@ export function TranscriptPanel({
   partials,
   onAsk,
   onTranslate,
+  onEdit,
+  onAnnotate,
   onClear,
+  notice,
 }: {
   segments: TranscriptSegment[];
   partials?: Record<string, { text: string; speaker: 'them' | 'me'; source?: AudioSourceRef }>;
   onAsk: (text: string, source?: AudioSourceRef, speaker?: 'them' | 'me') => void;
   onTranslate: (seg: TranscriptSegment) => void;
+  onEdit: (seg: TranscriptSegment, text: string) => void;
+  onAnnotate: (seg: TranscriptSegment, text: string) => void;
   onClear: () => void;
+  notice?: string | null;
 }) {
   const t = useT();
   const boxRef = useRef<HTMLDivElement>(null);
   const [stick, setStick] = useState(true);
   const [sel, setSel] = useState<SelPopup | null>(null);
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [editDraft, setEditDraft] = useState('');
+  const [annotatingId, setAnnotatingId] = useState<number | null>(null);
+  const [annotationDraft, setAnnotationDraft] = useState('');
 
   useEffect(() => {
     if (stick && boxRef.current) boxRef.current.scrollTop = boxRef.current.scrollHeight;
@@ -89,6 +99,7 @@ export function TranscriptPanel({
       <header className="pane-head">
         <span className="pane-title">{t.transcript.title}</span>
         <span className="pane-hint">{t.transcript.hint}</span>
+        {notice && <span className="transcript-notice" title={notice}>{notice}</span>}
         <button className="btn btn-sm" onClick={onClear} title={t.transcript.clearTitle}>
           {t.transcript.clear}
         </button>
@@ -113,15 +124,83 @@ export function TranscriptPanel({
                 className={`bubble ${me ? 'bubble-me' : 'bubble-them'}`}
                 title={t.transcript.bubbleTitle}
                 onClick={() => {
-                  if (!window.getSelection()?.toString().trim()) {
+                  if (editingId !== s.id && annotatingId !== s.id && !window.getSelection()?.toString().trim()) {
                     void navigator.clipboard.writeText(s.text);
                   }
                 }}
               >
                 <div className="bubble-role">{role}</div>
-                <div className="bubble-text">{s.text}</div>
+                {editingId === s.id ? (
+                  <div className="bubble-editor" onClick={(event) => event.stopPropagation()}>
+                    <textarea
+                      autoFocus
+                      value={editDraft}
+                      aria-label={t.transcript.editLabel}
+                      onChange={(event) => setEditDraft(event.target.value)}
+                      onKeyDown={(event) => {
+                        if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && editDraft.trim()) {
+                          onEdit(s, editDraft);
+                          setEditingId(null);
+                        } else if (event.key === 'Escape') {
+                          setEditingId(null);
+                        }
+                      }}
+                    />
+                    <div className="bubble-editor-actions">
+                      <button className="btn btn-sm btn-primary" onClick={() => {
+                        if (!editDraft.trim()) return;
+                        onEdit(s, editDraft);
+                        setEditingId(null);
+                      }}>{t.transcript.save}</button>
+                      <button className="btn btn-sm" onClick={() => setEditingId(null)}>{t.transcript.cancel}</button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="bubble-text">{s.text}</div>
+                )}
                 {(s.translation || s.translating) && (
                   <div className="bubble-trans">{s.translating ? t.transcript.translating : s.translation}</div>
+                )}
+                {!!s.annotations?.length && (
+                  <div className="bubble-annotations">
+                    {s.annotations.map((annotation) => (
+                      <div key={annotation.id} className="bubble-annotation">
+                        <span>{t.transcript.annotationPrefix}</span>{annotation.text}
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {annotatingId === s.id && (
+                  <div className="bubble-editor bubble-annotation-editor" onClick={(event) => event.stopPropagation()}>
+                    <textarea
+                      autoFocus
+                      value={annotationDraft}
+                      placeholder={t.transcript.annotationPlaceholder}
+                      aria-label={t.transcript.annotationLabel}
+                      onChange={(event) => setAnnotationDraft(event.target.value)}
+                      onKeyDown={(event) => {
+                        if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && annotationDraft.trim()) {
+                          onAnnotate(s, annotationDraft);
+                          setAnnotatingId(null);
+                          setAnnotationDraft('');
+                        } else if (event.key === 'Escape') {
+                          setAnnotatingId(null);
+                          setAnnotationDraft('');
+                        }
+                      }}
+                    />
+                    <div className="bubble-editor-actions">
+                      <button className="btn btn-sm btn-primary" onClick={() => {
+                        if (!annotationDraft.trim()) return;
+                        onAnnotate(s, annotationDraft);
+                        setAnnotatingId(null);
+                        setAnnotationDraft('');
+                      }}>{t.transcript.addAnnotation}</button>
+                      <button className="btn btn-sm" onClick={() => { setAnnotatingId(null); setAnnotationDraft(''); }}>
+                        {t.transcript.cancel}
+                      </button>
+                    </div>
+                  </div>
                 )}
                 <div className="bubble-meta">
                   {new Date(s.endTs).toLocaleTimeString(t.locale, { hour12: false })}
@@ -131,6 +210,30 @@ export function TranscriptPanel({
                   {s.e2eMs !== undefined ? ` · ${(s.e2eMs / 1000).toFixed(2)}s` : ''}
                 </div>
                 <div className="bubble-btns">
+                  <button
+                    className="bubble-ask bubble-action-neutral"
+                    title={t.transcript.editTitle}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      setAnnotatingId(null);
+                      setEditingId(s.id);
+                      setEditDraft(s.text);
+                    }}
+                  >
+                    {t.transcript.editBtn}
+                  </button>
+                  <button
+                    className="bubble-ask bubble-action-neutral"
+                    title={t.transcript.annotationTitle}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      setEditingId(null);
+                      setAnnotatingId(s.id);
+                      setAnnotationDraft('');
+                    }}
+                  >
+                    {t.transcript.annotationBtn}
+                  </button>
                   <button
                     className="bubble-ask"
                     title={t.transcript.translateTitle}

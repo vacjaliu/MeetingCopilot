@@ -136,12 +136,38 @@ describe('appendSegment', () => {
     expect(list.map((s) => s.source?.label)).toEqual(['Chrome', 'QQ']);
   });
 
+  it('never merges transcript bubbles across recording archives', () => {
+    const first = { ...seg(1, '第一场', 0, 1000), archive: { runId: 'r1', sessionId: 's1' } };
+    const second = { ...seg(2, '第二场', 1200, 2000), archive: { runId: 'r2', sessionId: 's1' } };
+    expect(appendSegment([first], second)).toHaveLength(2);
+    const linked = { ...seg(2, '开始录音', 1200, 2000), archive: { runId: 'r1', sessionId: 's1' } };
+    expect(appendSegment([seg(1, '未录音', 0, 1000)], linked)).toHaveLength(2);
+  });
+
   it('does not mutate the input array', () => {
     const list = [seg(1, 'a', 0, 1000)];
     const out = appendSegment(list, seg(2, 'b', 1500, 2000));
     expect(list).toHaveLength(1);
     expect(out).toHaveLength(1); // merged
     expect(list[0].text).toBe('a');
+  });
+
+  it('preserves the immutable ASR text while merging untouched finals', () => {
+    const first = { ...seg(1, '原始', 0, 1000), originalText: '原始' };
+    const second = { ...seg(2, '文本', 1500, 2000), originalText: '文本' };
+    const out = appendSegment([first], second);
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatchObject({ text: '原始文本', originalText: '原始文本' });
+  });
+
+  it('never merges a new ASR final into a human-revised or annotated bubble', () => {
+    const revised = { ...seg(1, '人工文本', 0, 1000), originalText: '识别文本', revisedAt: 1200 };
+    expect(appendSegment([revised], seg(2, '下一句', 1500, 2000))).toHaveLength(2);
+    const annotated = {
+      ...seg(1, '识别文本', 0, 1000),
+      annotations: [{ id: 'n1', text: '重点', createdAt: 1200 }],
+    };
+    expect(appendSegment([annotated], seg(2, '下一句', 1500, 2000))).toHaveLength(2);
   });
 });
 

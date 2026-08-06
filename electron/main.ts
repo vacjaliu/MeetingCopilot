@@ -53,6 +53,8 @@ import {
   type RecordingHookResult,
   type RecordingInfo,
   type SettingsPatch,
+  type TranscriptAuditRequest,
+  type TranscriptAuditResult,
   type VisionAskPayload,
 } from '../shared/protocol';
 import { mainStrings } from './uiStrings';
@@ -415,6 +417,10 @@ function bootstrap(): void {
         }
         return info;
       },
+    );
+    ipcMain.handle(
+      IPC.recordingTranscriptAudit,
+      (_e, input: TranscriptAuditRequest): TranscriptAuditResult => recorder.appendTranscriptAudit(input),
     );
     ipcMain.on(IPC.recordingWarn, (_e, message: string, inputId?: string) => {
       if (!message.trim()) return;
