@@ -257,9 +257,17 @@ body {
 .btn-record {
   color: #ff4d57;
   border-color: rgba(255, 77, 87, 0.5);
-  font-size: 18px;
-  line-height: 14px;
-  padding-inline: 9px;
+  font-size: 12px;
+  line-height: 16px;
+  padding-inline: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.record-dot {
+  font-size: 15px;
+  line-height: 1;
 }
 
 .btn-record:hover:not(:disabled) {
@@ -316,21 +324,109 @@ body {
 /* session bar */
 .session-bar {
   gap: 5px;
+  justify-content: flex-start;
 }
 
-.session-select {
-  background: var(--select-bg);
-  border: 1px solid var(--btn-border);
-  border-radius: 6px;
-  color: var(--btn-text);
+.session-menu-anchor {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.session-name-button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.conversation-popover {
+  position: absolute;
+  z-index: 50;
+  top: calc(100% + 6px);
+  left: 0;
+  width: min(460px, calc(100vw - 28px));
+  max-height: min(420px, 62vh);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--popup-border);
+  border-radius: 10px;
+  background: var(--popup-bg);
+  box-shadow: 0 12px 30px var(--popup-shadow);
+}
+
+.conversation-popover-title {
+  padding: 9px 11px;
+  border-bottom: 1px solid var(--border-soft);
+  color: var(--text-muted);
   font-size: 11px;
-  padding: 3px 6px;
-  max-width: 150px;
+  font-weight: 600;
+}
+
+.conversation-list {
+  overflow-y: auto;
+  padding: 5px;
+}
+
+.conversation-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 5px 6px 5px 9px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.conversation-row:hover,
+.conversation-row:focus-visible {
+  background: var(--btn-hover);
   outline: none;
 }
 
-.session-spacer {
+.conversation-row.is-current {
+  border-color: var(--on-border);
+  background: var(--on-bg);
+}
+
+.conversation-row-label {
   flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-size: 11px;
+}
+
+.conversation-row-actions {
+  display: inline-flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.conversation-name-input {
+  flex: 1;
+  min-width: 0;
+  background: var(--input-bg);
+  border: 1px solid var(--accent);
+  border-radius: 5px;
+  color: var(--text);
+  padding: 4px 6px;
+  font-size: 11px;
+  outline: none;
+}
+
+.btn-danger-quiet:hover {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #fff;
 }
 
 .settings-hint {
@@ -500,6 +596,68 @@ body {
   user-select: text;
 }
 
+.bubble-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.bubble-editor textarea {
+  width: 100%;
+  min-height: 68px;
+  resize: vertical;
+  background: var(--input-bg);
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  color: var(--text);
+  padding: 6px 7px;
+  font: inherit;
+  line-height: 1.5;
+  outline: none;
+  user-select: text;
+}
+
+.bubble-editor-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 5px;
+}
+
+.bubble-annotations {
+  margin-top: 6px;
+  padding-top: 5px;
+  border-top: 1px dashed var(--trans-border);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.bubble-annotation {
+  color: var(--trans-text);
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+.bubble-annotation span {
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+.bubble-annotation-editor {
+  margin-top: 7px;
+}
+
+.transcript-notice {
+  max-width: 46%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--accent-text);
+  font-size: 10px;
+}
+
 .bubble-meta {
   margin-top: 4px;
   font-size: 10px;
@@ -522,6 +680,16 @@ body {
   padding: 2px 8px;
   font-size: 11px;
   cursor: pointer;
+}
+
+.bubble-action-neutral {
+  background: var(--btn-bg);
+  color: var(--btn-text);
+  border: 1px solid var(--btn-border);
+}
+
+.bubble-action-neutral:hover {
+  background: var(--btn-hover);
 }
 
 .bubble:hover .bubble-btns {

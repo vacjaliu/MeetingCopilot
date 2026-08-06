@@ -6,9 +6,27 @@
 
 import type { AudioSourceRef } from './protocol';
 
+export interface TranscriptAnnotation {
+  id: string;
+  text: string;
+  createdAt: number;
+}
+
+/** Opaque recording identity issued by the main process; never a writable path. */
+export interface TranscriptArchiveLink {
+  runId: string;
+  sessionId: string;
+}
+
 export interface TranscriptSegment {
   id: number;
   text: string;
+  /** Immutable ASR result. `text` may later contain a human revision. */
+  originalText?: string;
+  revisedAt?: number;
+  annotations?: TranscriptAnnotation[];
+  /** Present when this segment belongs to a validated local recording run. */
+  archive?: TranscriptArchiveLink;
   lang?: string;
   /** 'them' (system audio) | 'me' (microphone); default 'them' */
   speaker?: 'them' | 'me';
@@ -71,8 +89,11 @@ export function appendSegment(
     last &&
     (last.speaker ?? 'them') === (seg.speaker ?? 'them') &&
     audioSourceKey(last.source) === audioSourceKey(seg.source) &&
+    archiveKey(last.archive) === archiveKey(seg.archive) &&
     !last.translation &&
-    !last.translating
+    !last.translating &&
+    !last.revisedAt &&
+    !(last.annotations?.length)
   ) {
     const gap = seg.startTs - last.endTs;
     const merged = joinTexts(last.text, text);
@@ -82,6 +103,7 @@ export function appendSegment(
       next.push({
         ...last,
         text: merged,
+        originalText: joinTexts(last.originalText ?? last.text, seg.originalText ?? text),
         endTs: seg.endTs,
         lang: seg.lang ?? last.lang,
         e2eMs: seg.e2eMs,
@@ -99,6 +121,10 @@ export function appendSegment(
 function audioSourceKey(source: AudioSourceRef | undefined): string {
   if (!source) return '';
   return `${source.inputId ?? ''}:${source.kind}:${source.id ?? ''}:${source.label ?? ''}`;
+}
+
+function archiveKey(archive: TranscriptArchiveLink | undefined): string {
+  return archive ? `${archive.runId}:${archive.sessionId}` : '';
 }
 
 /**

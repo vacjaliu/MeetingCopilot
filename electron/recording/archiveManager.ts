@@ -4,6 +4,7 @@ import {
   fsyncSync,
   mkdirSync,
   openSync,
+  realpathSync,
   readFileSync,
   readdirSync,
   renameSync,
@@ -19,6 +20,8 @@ import type {
   AudioSourceRef,
   RecordingInfo,
   Speaker,
+  TranscriptAuditRequest,
+  TranscriptAuditResult,
 } from '../../shared/protocol';
 import { Float32WavWriter, repairFloat32Wav } from './wavWriter';
 
@@ -83,6 +86,11 @@ interface Run {
   pausedAt?: number;
 }
 
+interface ArchiveIndex {
+  version: 1;
+  recordings: Record<string, { dir: string; sessionId: string }>;
+}
+
 const LATE_SEGMENT_TOLERANCE_MS = 3000;
 
 function pad(n: number, width = 2): string {
@@ -140,8 +148,11 @@ function displaySpeaker(speaker: Speaker, source?: AudioSourceRef): string {
 export class RecordingArchiveManager {
   private current: Run | null = null;
   private readonly runs: Run[] = [];
+  private readonly indexPath: string;
 
-  constructor(private readonly defaultRootDir: string) {}
+  constructor(private readonly defaultRootDir: string) {
+    this.indexPath = join(defaultRootDir, '.meetingcopilot-recordings.json');
+  }
 
   start(input: RecordingStart): RecordingInfo {
     if (this.current) throw new Error('a recording is already active');
@@ -212,6 +223,12 @@ export class RecordingArchiveManager {
       partials: {},
     };
     this.writeManifest(run);
+    try {
+      this.rememberManifest(manifest);
+    } catch (error) {
+      manifest.warnings.push(`录音索引写入失败，历史人工批注可能无法回写：${(error as Error).message}`);
+      this.writeManifest(run);
+    }
     this.current = run;
     this.runs.push(run);
     return this.info(run);
@@ -384,12 +401,87 @@ export class RecordingArchiveManager {
     this.writeManifest(run);
   }
 
+  /**
+   * Append a human revision/annotation to a recording selected only by the
+   * main-owned run index. The renderer never supplies a filesystem path.
+   */
+  appendTranscriptAudit(input: TranscriptAuditRequest): TranscriptAuditResult {
+    try {
+      const entry = this.readIndex().recordings[input.archive.runId];
+      if (!entry || entry.sessionId !== input.archive.sessionId) {
+        return { appended: false, warning: '未关联会议脚本，修改仅保存在会话中' };
+      }
+      const manifestPath = join(entry.dir, 'manifest.json');
+      const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as RecordingManifest;
+      if (
+        manifest.version !== 2 ||
+        manifest.runId !== input.archive.runId ||
+        manifest.sessionId !== input.archive.sessionId ||
+        realpathSync(manifest.dir) !== realpathSync(entry.dir)
+      ) {
+        return { appended: false, warning: '会议脚本关联校验失败，修改仅保存在会话中' };
+      }
+      const originalText = cleanAuditText(input.segment.originalText, 20_000);
+      const start = Math.max(0, input.segment.wallStartTs - manifest.startedAt);
+      const end = Math.max(start, input.segment.wallEndTs - manifest.startedAt);
+      const base = {
+        eventType: input.action.kind,
+        recordedAt: input.occurredAt,
+        runId: manifest.runId,
+        segmentId: input.segment.id,
+        wallStartTs: input.segment.wallStartTs,
+        wallEndTs: input.segment.wallEndTs,
+        elapsedStartMs: start,
+        elapsedEndMs: end,
+        speaker: input.segment.speaker,
+        source: input.segment.source,
+        originalText,
+      };
+      const who = displaySpeaker(input.segment.speaker, input.segment.source);
+      const iso = new Date(input.occurredAt).toISOString();
+      if (input.action.kind === 'revision') {
+        const previousText = cleanAuditText(input.action.previousText, 20_000);
+        const revisedText = cleanAuditText(input.action.revisedText, 20_000);
+        appendAndSync(
+          join(manifest.dir, manifest.files.jsonl),
+          `${JSON.stringify({ ...base, previousText, revisedText })}\n`,
+        );
+        appendAndSync(
+          join(manifest.dir, manifest.files.markdown),
+          `[${formatElapsed(start)} - ${formatElapsed(end)}] [人工修订 @ ${iso}] ${who}：${revisedText}\n\n> 原识别：${originalText}\n\n`,
+        );
+      } else {
+        const text = cleanAuditText(input.action.text, 10_000);
+        appendAndSync(
+          join(manifest.dir, manifest.files.jsonl),
+          `${JSON.stringify({ ...base, annotationId: input.action.annotationId, text })}\n`,
+        );
+        appendAndSync(
+          join(manifest.dir, manifest.files.markdown),
+          `[${formatElapsed(start)} - ${formatElapsed(end)}] [人工批注 @ ${iso}] ${who}：${text}\n\n`,
+        );
+      }
+      return { appended: true };
+    } catch (error) {
+      return {
+        appended: false,
+        warning: `会议脚本写入失败，修改仅保存在会话中：${(error as Error).message}`,
+      };
+    }
+  }
+
   recoverIncomplete(rootDir = this.defaultRootDir): RecordingInfo[] {
     if (!existsSync(rootDir)) return [];
     const recovered: RecordingInfo[] = [];
+    const index = this.readIndex();
+    let indexDirty = false;
     for (const manifestPath of findManifests(rootDir)) {
       try {
         const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as RecordingManifest;
+        if (manifest.version === 2 && manifest.runId && manifest.sessionId) {
+          index.recordings[manifest.runId] = { dir: manifest.dir, sessionId: manifest.sessionId };
+          indexDirty = true;
+        }
         if (manifest.status !== 'recording') continue;
         if (manifest.version === 2 && manifest.inputs) {
           for (const input of Object.values(manifest.inputs)) repairFloat32Wav(join(manifest.dir, input.file));
@@ -405,6 +497,7 @@ export class RecordingArchiveManager {
         writeJsonAtomic(manifestPath, manifest);
         recovered.push({
           runId: manifest.runId,
+          sessionId: manifest.sessionId || 'legacy',
           dir: manifest.dir,
           startedAt: manifest.startedAt,
           endedAt: manifest.endedAt,
@@ -413,6 +506,13 @@ export class RecordingArchiveManager {
         });
       } catch (error) {
         console.warn('[recording] recovery skipped:', (error as Error).message);
+      }
+    }
+    if (indexDirty) {
+      try {
+        this.writeIndex(index);
+      } catch (error) {
+        console.warn('[recording] archive index update skipped:', (error as Error).message);
       }
     }
     return recovered;
@@ -466,10 +566,39 @@ export class RecordingArchiveManager {
     writeJsonAtomic(join(run.manifest.dir, 'manifest.json'), run.manifest);
   }
 
-  private info(run: Run): RecordingInfo {
-    const { runId, dir, startedAt, endedAt, status, warnings } = run.manifest;
-    return { runId, dir, startedAt, endedAt, status, warnings: [...warnings] };
+  private readIndex(): ArchiveIndex {
+    try {
+      const parsed = JSON.parse(readFileSync(this.indexPath, 'utf8')) as Partial<ArchiveIndex>;
+      if (parsed.version === 1 && parsed.recordings && typeof parsed.recordings === 'object') {
+        return { version: 1, recordings: parsed.recordings };
+      }
+    } catch {
+      // Missing/corrupt index is healed by the next recording or recovery scan.
+    }
+    return { version: 1, recordings: {} };
   }
+
+  private rememberManifest(manifest: Pick<RecordingManifest, 'runId' | 'dir' | 'sessionId'>): void {
+    const index = this.readIndex();
+    index.recordings[manifest.runId] = { dir: manifest.dir, sessionId: manifest.sessionId };
+    this.writeIndex(index);
+  }
+
+  private writeIndex(index: ArchiveIndex): void {
+    mkdirSync(this.defaultRootDir, { recursive: true });
+    writeJsonAtomic(this.indexPath, index);
+  }
+
+  private info(run: Run): RecordingInfo {
+    const { runId, sessionId, dir, startedAt, endedAt, status, warnings } = run.manifest;
+    return { runId, sessionId, dir, startedAt, endedAt, status, warnings: [...warnings] };
+  }
+}
+
+function cleanAuditText(value: string, max: number): string {
+  const text = value.replace(/\r\n?/g, '\n').trim();
+  if (!text) throw new Error('人工内容不能为空');
+  return text.slice(0, max);
 }
 
 function findManifests(root: string): string[] {

@@ -1,0 +1,23 @@
+import { describe, expect, it } from 'vitest';
+import { conversationListLabel, deriveConversationTitle } from '../shared/sessionPresentation';
+import { RECORDING_CONTROL_TEXT, recordingPrimaryLabel } from '../shared/recordingPresentation';
+
+describe('conversation presentation', () => {
+  it('shows date and time before the persisted title', () => {
+    const label = conversationListLabel({ createdAt: new Date(2026, 7, 6, 14, 32).getTime(), name: '系统音频采集方案' }, 'zh-CN');
+    expect(label).toMatch(/08[\/-]06.*14:32.*· 系统音频采集方案/);
+  });
+
+  it('derives a compact title locally from the first substantive question', () => {
+    expect(deriveConversationTitle('  请   介绍一下你的系统音频采集方案  ', '新会话')).toBe('请 介绍一下你的系统音频采集…');
+    expect(deriveConversationTitle('   ', '新会话')).toBe('新会话');
+  });
+
+  it('maps every recording state and the exact pause/stop tooltips', () => {
+    expect((['idle', 'starting', 'recording', 'paused'] as const).map((state) => recordingPrimaryLabel(state, 'zh'))).toEqual([
+      '开始录制', '启动中', '录制中', '继续录制',
+    ]);
+    expect(RECORDING_CONTROL_TEXT.zh.pauseTitle).toBe('暂停录制不会触发结束后的自定义动作。');
+    expect(RECORDING_CONTROL_TEXT.zh.stopTitle).toBe('停止录制，触发结束后的自定义动作。');
+  });
+});
