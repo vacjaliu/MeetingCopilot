@@ -78,7 +78,12 @@ class FakeTransport implements CodexTransport {
       this.notify('item/agentMessage/delta', {
         ...base,
         itemId: `answer-${turnId}`,
-        delta: `answer ${this.turnNumber}`,
+        delta: 'answer ',
+      });
+      this.notify('item/agentMessage/delta', {
+        ...base,
+        itemId: `answer-${turnId}`,
+        delta: String(this.turnNumber),
       });
       this.notify('item/completed', {
         ...base,
@@ -139,7 +144,7 @@ describe('CodexAppServerClient', () => {
     expect(first).toEqual({ threadId: 'thread-1', text: 'answer 1' });
     expect(second).toEqual({ threadId: 'thread-1', text: 'answer 2' });
     expect(threadIds).toEqual(['thread-1', 'thread-1']);
-    expect(deltas).toEqual(['answer 1', 'answer 2']);
+    expect(deltas).toEqual(['answer ', '1', 'answer ', '2']);
 
     const methods = transport.requests.map((request) => request.method);
     expect(methods).toEqual([

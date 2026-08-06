@@ -5,11 +5,19 @@
  * all models), so screenshot Q&A needs a separate vision provider. Gemini is
  * multimodal but blocked in China, so this path routes through a proxied
  * Electron session (net.request) while the latency-critical DeepSeek answer
- * path stays on direct global fetch. Non-streaming: on-demand + proxy latency
- * dominates, so one round-trip is simpler and robust.
+ * path stays on direct global fetch. The response is consumed as OpenAI-
+ * compatible SSE so screenshot and multimodal answers remain visibly live.
  */
 import { net, session, type Session } from 'electron';
-import { toProxyRules, type ChatMessage } from './adapter';
+import {
+  extractDelta,
+  extractUsage,
+  SseParser,
+  toProxyRules,
+  type ChatMessage,
+  type ChatResult,
+  type ChatStreamCallbacks,
+} from './adapter';
 
 /** message.content, falling back to reasoning_content (MiMo/thinking models). */
 function extractVisionText(jsonBody: string): string {
@@ -44,28 +52,71 @@ async function pickSession(rules: string): Promise<Session> {
   return proxiedSession;
 }
 
-export async function visionChat(
+export async function visionChatStream(
   config: VisionConfig,
   messages: ChatMessage[],
+  callbacks: ChatStreamCallbacks,
   signal?: AbortSignal,
-): Promise<string> {
+): Promise<ChatResult> {
   const url = `${config.baseUrl.replace(/\/+$/, '')}/chat/completions`;
-  const body = JSON.stringify({ model: config.model, messages, stream: false });
+  const body = JSON.stringify({ model: config.model, messages, stream: true });
   const rules = toProxyRules(config.proxyUrl);
   const ses = await pickSession(rules);
+  if (signal?.aborted) throw new Error('Vision request aborted');
 
-  const raw = await new Promise<{ status: number; body: string }>((resolve, reject) => {
+  return new Promise<ChatResult>((resolve, reject) => {
     const req = net.request({ method: 'POST', url, session: ses });
     req.setHeader('Content-Type', 'application/json');
     req.setHeader('Authorization', `Bearer ${config.apiKey}`);
     const onAbort = () => req.abort();
     signal?.addEventListener('abort', onAbort, { once: true });
     req.on('response', (res) => {
-      let data = '';
-      res.on('data', (c) => (data += c.toString('utf8')));
+      const status = res.statusCode ?? 0;
+      const parser = new SseParser();
+      const decoder = new TextDecoder();
+      let raw = '';
+      let full = '';
+      let usage: ChatResult['usage'];
+      let sawPayload = false;
+      const consume = (chunk: string) => {
+        raw += chunk;
+        if (status < 200 || status >= 300) return;
+        for (const payload of parser.push(chunk)) {
+          sawPayload = true;
+          const delta = extractDelta(payload);
+          if (delta) {
+            full += delta;
+            callbacks.onDelta(delta);
+          }
+          usage = extractUsage(payload) ?? usage;
+        }
+      };
+      res.on('data', (chunk: Buffer) => consume(decoder.decode(chunk, { stream: true })));
       res.on('end', () => {
         signal?.removeEventListener('abort', onAbort);
-        resolve({ status: res.statusCode ?? 0, body: data });
+        consume(`${decoder.decode()}\n`);
+        if (status < 200 || status >= 300) {
+          reject(new Error(`Vision HTTP ${status}: ${raw.slice(0, 300)}`));
+          return;
+        }
+        if (sawPayload) {
+          if (!full) {
+            reject(new Error(`视觉模型返回空结果：${raw.slice(0, 200)}`));
+            return;
+          }
+          resolve({ text: full, usage });
+          return;
+        }
+        // Compatibility only: some OpenAI-compatible providers ignore
+        // stream=true and return a normal JSON body. Display it once instead
+        // of faking a token stream with timers.
+        const text = extractVisionText(raw);
+        if (!text) {
+          reject(new Error(`视觉模型返回空结果：${raw.slice(0, 200)}`));
+          return;
+        }
+        callbacks.onDelta(text);
+        resolve({ text });
       });
     });
     req.on('error', (e) => {
@@ -75,11 +126,4 @@ export async function visionChat(
     req.write(body);
     req.end();
   });
-
-  if (raw.status < 200 || raw.status >= 300) {
-    throw new Error(`Vision HTTP ${raw.status}: ${raw.body.slice(0, 300)}`);
-  }
-  const text = extractVisionText(raw.body);
-  if (!text) throw new Error(`视觉模型返回空结果：${raw.body.slice(0, 200)}`);
-  return text;
 }
