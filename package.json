@@ -11,9 +11,9 @@
   },
   "private": true,
   "scripts": {
-    "dev": "electron-vite dev",
-    "build": "electron-vite build",
-    "start": "electron-vite preview",
+    "dev": "node tools/build-macos-audio-helper.mjs && electron-vite dev",
+    "build": "node tools/build-macos-audio-helper.mjs && electron-vite build",
+    "start": "node tools/build-macos-audio-helper.mjs && electron-vite preview",
     "postinstall": "patch-package",
     "test": "vitest run",
     "test:python": "node tools/run-python-tests.mjs",

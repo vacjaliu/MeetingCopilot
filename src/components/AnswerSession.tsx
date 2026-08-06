@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import type { KbSlot, StoredSession } from '../../shared/protocol';
+import type { AnswerLang, AudioSourceRef, Speaker, StoredSession } from '../../shared/protocol';
 import { useT } from '../i18n';
 
-export type TurnKind = 'segment' | 'continuous' | 'free' | 'translate' | 'vision';
+export type TurnKind = 'segment' | 'continuous' | 'free' | 'translate' | 'vision' | 'hook';
 
 export interface AnswerTurn {
   id: string;
@@ -11,30 +11,28 @@ export interface AnswerTurn {
   text: string;
   status: 'streaming' | 'done' | 'error';
   error?: string;
+  speaker?: Speaker;
+  source?: AudioSourceRef;
 }
 
 /**
  * 智能体 conversation panel (R4) with a multi-session bar. Answers ACCUMULATE
  * as a scrolling session (never replaced); each meeting is its own session
- * with its own knowledge base. The 📷 screenshot button only appears in
- * multimodal mode (it needs a vision model).
+ * with its own knowledge base. Screenshot Q&A is always discoverable; provider
+ * setup errors are returned in-band by the main process.
  */
 export function AnswerSession({
   sessions,
   currentId,
   turns,
-  resumeName,
-  resumeChars,
-  jdName,
-  jdChars,
-  notice,
-  visionReady,
+  continuous,
+  answerLang,
+  onToggleContinuous,
+  onToggleAnswerLang,
   onSwitch,
   onNew,
   onDelete,
   onRename,
-  onPickKb,
-  onClearKb,
   onCancel,
   onClear,
   onFreeAsk,
@@ -43,19 +41,14 @@ export function AnswerSession({
   sessions: StoredSession[];
   currentId: string;
   turns: AnswerTurn[];
-  resumeName?: string;
-  resumeChars: number;
-  jdName?: string;
-  jdChars: number;
-  /** transient parse warning (e.g. scanned PDF with no text layer) */
-  notice?: string | null;
-  visionReady: boolean;
+  continuous: boolean;
+  answerLang: AnswerLang;
+  onToggleContinuous: () => void;
+  onToggleAnswerLang: () => void;
   onSwitch: (id: string) => void;
   onNew: () => void;
   onDelete: (id: string) => void;
   onRename: (id: string, name: string) => void;
-  onPickKb: (slot: KbSlot) => void;
-  onClearKb: (slot: KbSlot) => void;
   onCancel: (id: string) => void;
   onClear: () => void;
   onFreeAsk: (question: string) => void;
@@ -139,44 +132,24 @@ export function AnswerSession({
           🗑
         </button>
         <button
-          className={resumeChars > 0 ? 'btn btn-sm btn-on' : 'btn btn-sm'}
-          onClick={() => onPickKb('resume')}
-          title={
-            resumeChars > 0
-              ? t.answer.resumeSetTitle(resumeName ?? '', resumeChars)
-              : t.answer.resumeEmptyTitle
-          }
+          className={continuous ? 'btn btn-sm btn-on' : 'btn btn-sm'}
+          onClick={onToggleContinuous}
+          title={t.titlebar.continuousTitle}
         >
-          📄{resumeChars > 0 ? resumeName ?? t.answer.resume : t.answer.resume}
+          {t.titlebar.continuous}
         </button>
-        {resumeChars > 0 && (
-          <button className="btn btn-sm" onClick={() => onClearKb('resume')} title={t.answer.resumeRemoveTitle}>
-            ×
-          </button>
-        )}
-        <button
-          className={jdChars > 0 ? 'btn btn-sm btn-on' : 'btn btn-sm'}
-          onClick={() => onPickKb('jd')}
-          title={jdChars > 0 ? t.answer.jdSetTitle(jdName ?? '', jdChars) : t.answer.jdEmptyTitle}
-        >
-          📋{jdChars > 0 ? jdName ?? t.answer.jd : t.answer.jd}
+        <button className="btn btn-sm" onClick={onToggleAnswerLang} title={t.titlebar.answerLangTitle}>
+          {t.titlebar.answerLang(answerLang === 'english')}
         </button>
-        {jdChars > 0 && (
-          <button className="btn btn-sm" onClick={() => onClearKb('jd')} title={t.answer.jdRemoveTitle}>
-            ×
-          </button>
-        )}
         <span className="session-spacer" />
         <button className="btn btn-sm" onClick={onClear} title={t.answer.clearTitle}>
           {t.answer.clear}
         </button>
       </header>
-      {notice && <div className="kb-notice">{notice}</div>}
       <div className="session" ref={boxRef} onScroll={onScroll}>
         {turns.length === 0 ? (
           <div className="pane-empty">
             {t.answer.empty}
-            {resumeChars === 0 && t.answer.emptyKbHint}
           </div>
         ) : (
           turns.map((turn) => (
@@ -225,21 +198,19 @@ export function AnswerSession({
         <button className="btn btn-primary" onClick={submit}>
           {t.answer.ask}
         </button>
-        {visionReady && (
-          <button
-            className="btn"
-            title={t.answer.shotTitle}
-            onClick={async () => {
-              const q = inputRef.current?.value.trim() ?? '';
-              const img = await window.mc.pickRegion();
-              if (!img) return; // cancelled
-              if (inputRef.current) inputRef.current.value = '';
-              onShotAsk(q, img);
-            }}
-          >
-            📷
-          </button>
-        )}
+        <button
+          className="btn"
+          title={t.answer.shotTitle}
+          onClick={async () => {
+            const q = inputRef.current?.value.trim() ?? '';
+            const img = await window.mc.pickRegion();
+            if (!img) return; // cancelled
+            if (inputRef.current) inputRef.current.value = '';
+            onShotAsk(q, img);
+          }}
+        >
+          📷
+        </button>
       </div>
     </section>
   );

@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { SettingsStore, defaultSettings, type SecretCipher } from '../electron/settings';
+import { INTERVIEW_SYSTEM_PROMPT, MEETING_SYSTEM_PROMPT } from '../shared/promptPresets';
 
 const fakeCipher: SecretCipher = {
   available: () => true,
@@ -29,6 +30,15 @@ describe('SettingsStore', () => {
     expect(s.data.llm.model).toBe('deepseek-chat');
     expect(s.data.llm.answerLang).toBe('chinese');
     expect(s.data.ui.stealth).toBe(true);
+    expect(s.data.recording).toEqual({
+      enabled: true,
+      directory: '',
+      codexHook: { enabled: false, prompt: '' },
+    });
+    expect(s.getPublic().audio.inputs).toMatchObject([
+      { label: '对方', role: 'them', enabled: true },
+      { label: '我', role: 'me', enabled: true },
+    ]);
   });
 
   it('boots with defaults on corrupt file (never crash boot)', () => {
@@ -72,20 +82,37 @@ describe('SettingsStore', () => {
     expect(JSON.stringify(s.getPublic())).not.toContain('sk-vision');
   });
 
-  it('defaults answerWithVision to false and exposes it publicly', () => {
+  it('defaults to the editable interview system prompt', () => {
     const s = new SettingsStore(file, fakeCipher);
-    expect(s.getPublic().llm.answerWithVision).toBe(false);
-    s.applyPatch({ llm: { answerWithVision: true } });
-    expect(s.data.llm.answerWithVision).toBe(true);
-    expect(s.getPublic().llm.answerWithVision).toBe(true);
+    expect(s.getPublic().llm.systemPrompt).toContain('面试提词器');
+    s.applyPatch({ llm: { systemPrompt: '会议场景提示' } });
+    expect(s.getPublic().llm.systemPrompt).toBe('会议场景提示');
   });
 
-  it('answerWithVision patch does not clobber the api key', () => {
+  it('migrates exact presets to explicit scenes and edited prompts to custom', () => {
+    writeFileSync(file, JSON.stringify({ version: 1, llm: { systemPrompt: MEETING_SYSTEM_PROMPT } }), 'utf8');
+    expect(new SettingsStore(file, fakeCipher).getPublic().llm.scene).toBe('meeting');
+    writeFileSync(file, JSON.stringify({ version: 1, llm: { systemPrompt: `${INTERVIEW_SYSTEM_PROMPT}\n自定义` } }), 'utf8');
+    expect(new SettingsStore(file, fakeCipher).getPublic().llm.scene).toBe('custom');
+  });
+
+  it('persists scene and disabled-by-default recording Codex hook', () => {
+    const s = new SettingsStore(file, fakeCipher);
+    s.applyPatch({
+      llm: { scene: 'meeting', systemPrompt: MEETING_SYSTEM_PROMPT },
+      recording: { codexHook: { enabled: true, prompt: '处理 {{transcriptPath}}' } },
+    });
+    const saved = new SettingsStore(file, fakeCipher).getPublic();
+    expect(saved.llm.scene).toBe('meeting');
+    expect(saved.recording.codexHook).toEqual({ enabled: true, prompt: '处理 {{transcriptPath}}' });
+  });
+
+  it('system prompt patch does not clobber the api key', () => {
     const s = new SettingsStore(file, fakeCipher);
     s.applyPatch({ llm: { apiKey: 'sk-keep' } });
-    s.applyPatch({ llm: { answerWithVision: true } });
+    s.applyPatch({ llm: { systemPrompt: '自定义' } });
     expect(s.getLlmApiKey()).toBe('sk-keep');
-    expect(s.data.llm.answerWithVision).toBe(true);
+    expect(s.data.llm.systemPrompt).toBe('自定义');
   });
 
   it('defaults asr backend to local streaming Fun-ASR-Nano', () => {
@@ -153,6 +180,44 @@ describe('SettingsStore', () => {
     expect(s.getPublic().ui.fontScale).toBe('medium');
   });
 
+  it('defaults to API answers and a reusable local Codex thread', () => {
+    const s = new SettingsStore(file, fakeCipher);
+    expect(s.getPublic().llm.provider).toBe('api');
+    expect(s.getPublic().vision.provider).toBe('api');
+    expect(s.getPublic().llm.codex).toEqual({ cwd: '', reuseThread: true });
+  });
+
+  it('round-trips the Codex provider settings without clobbering API config', () => {
+    const s = new SettingsStore(file, fakeCipher);
+    s.applyPatch({
+      llm: { provider: 'codex', codex: { cwd: '/tmp/project', reuseThread: false } },
+    });
+    const s2 = new SettingsStore(file, fakeCipher);
+    expect(s2.getPublic().llm.provider).toBe('codex');
+    expect(s2.getPublic().llm.codex).toEqual({ cwd: '/tmp/project', reuseThread: false });
+    expect(s2.data.llm.baseUrl).toBe('https://api.deepseek.com/v1');
+  });
+
+  it('round-trips a Codex vision provider without clobbering its API config', () => {
+    const s = new SettingsStore(file, fakeCipher);
+    s.applyPatch({
+      vision: { provider: 'api', baseUrl: 'https://vision.example/v1', model: 'vision-1', apiKey: 'sk-v' },
+    });
+    s.applyPatch({ vision: { provider: 'codex' } });
+    const s2 = new SettingsStore(file, fakeCipher);
+    expect(s2.getPublic().vision.provider).toBe('codex');
+    expect(s2.data.vision.baseUrl).toBe('https://vision.example/v1');
+    expect(s2.getVisionApiKey()).toBe('sk-v');
+  });
+
+  it('clamps background opacity to the supported readable range', () => {
+    const s = new SettingsStore(file, fakeCipher);
+    s.applyPatch({ ui: { opacity: 0.1 } });
+    expect(s.getPublic().ui.opacity).toBe(0.35);
+    s.applyPatch({ ui: { opacity: 2 } });
+    expect(s.getPublic().ui.opacity).toBe(1);
+  });
+
   it('theme/fontScale patch round-trips and fills defaults for older files', () => {
     writeFileSync(file, JSON.stringify({ version: 1, ui: { stealth: false } }), 'utf8');
     const s = new SettingsStore(file, fakeCipher);
@@ -183,10 +248,43 @@ describe('SettingsStore', () => {
 
   it('round-trips the macOS input device used for the other-party channel', () => {
     const s = new SettingsStore(file, fakeCipher);
-    s.applyPatch({ audio: { themDeviceId: 'blackhole-2ch' } });
+    s.applyPatch({ audio: { inputs: [{ id: 'bh', kind: 'input', deviceId: 'blackhole-2ch', label: '对方', role: 'them', enabled: true }] } });
 
     const s2 = new SettingsStore(file, fakeCipher);
-    expect(s2.data.audio.themDeviceId).toBe('blackhole-2ch');
-    expect(s2.getPublic().audio.themDeviceId).toBe('blackhole-2ch');
+    expect(s2.getPublic().audio.inputs).toEqual([
+      expect.objectContaining({ id: 'bh', kind: 'input', deviceId: 'blackhole-2ch', label: '对方' }),
+    ]);
+  });
+
+  it('migrates a legacy selected virtual input without switching it to native system audio', () => {
+    writeFileSync(
+      file,
+      JSON.stringify({ version: 1, audio: { themDeviceId: 'legacy-blackhole', micEnabled: false } }),
+      'utf8',
+    );
+    const s = new SettingsStore(file, fakeCipher);
+    expect(s.getPublic().audio.inputs[0]).toMatchObject({
+      kind: 'input', deviceId: 'legacy-blackhole', label: '对方', role: 'them', enabled: true,
+    });
+    expect(s.getPublic().audio.inputs[1]).toMatchObject({ kind: 'microphone', label: '我', role: 'me', enabled: true });
+  });
+
+  it('defaults new macOS settings to native system audio', () => {
+    expect(defaultSettings('darwin').audio.inputs?.[0].kind).toBe('system');
+    expect(defaultSettings('linux').audio.inputs?.[0].kind).toBe('input');
+  });
+
+  it('migrates older settings to automatic local recording and round-trips its controls', () => {
+    writeFileSync(file, JSON.stringify({ version: 1, ui: { stealth: false } }), 'utf8');
+    const s = new SettingsStore(file, fakeCipher);
+    expect(s.getPublic().recording.enabled).toBe(true);
+    s.applyPatch({
+      recording: { enabled: false, directory: '/tmp/meeting-recordings' },
+    });
+    const s2 = new SettingsStore(file, fakeCipher);
+    expect(s2.getPublic().recording).toMatchObject({
+      enabled: false,
+      directory: '/tmp/meeting-recordings',
+    });
   });
 });

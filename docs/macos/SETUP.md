@@ -3,14 +3,18 @@
 [简体中文](SETUP.zh-CN.md) · [Windows guide](../windows/SETUP.md)
 
 The macOS port keeps the whole pipeline — streaming ASR, teleprompter answers,
-resume/JD grounding — but two platform realities differ from Windows:
+resume/JD grounding — and provides three other-party audio sources:
 
-1. **No system loopback capture.** Electron's `audio: 'loopback'` source is
-   Windows-only, so on macOS the other-party channel records from a selectable
-   **audio input device**. To hear a meeting app you route system audio through
-   a virtual device such as BlackHole (below).
-2. **Stealth is best-effort.** Recent ScreenCaptureKit clients may still
-   capture the window; full invisibility is not guaranteed on macOS.
+1. **All system audio** captures the Mac's complete output mix and labels it
+   generically as `System audio`.
+2. **One application only** uses the bundled local ScreenCaptureKit helper to
+   isolate a running app by bundle id and labels transcripts as Chrome, QQ,
+   Zoom, and so on. Isolation is per application, not per browser tab.
+3. **Ordinary/virtual input** keeps BlackHole and similar devices available as
+   a compatibility fallback.
+
+Stealth remains best-effort: recent ScreenCaptureKit clients may capture the
+window, so full invisibility is not guaranteed on macOS.
 
 Engineering details live in the [port SDD](macos-port-sdd.md).
 
@@ -22,7 +26,7 @@ Engineering details live in the [port SDD](macos-port-sdd.md).
 | Runtime | Node.js ≥ 20 and npm |
 | LLM | Any OpenAI-compatible API key — DeepSeek recommended |
 | Local streaming ASR *(default)* | Python 3.10/3.11 in a project `.venv`; Apple MPS with CPU fallback |
-| System-audio capture | [BlackHole](https://github.com/ExistentialAudio/BlackHole) (or a similar virtual audio device) |
+| System-audio capture | built-in full-system and per-app capture; optional [BlackHole](https://github.com/ExistentialAudio/BlackHole) fallback |
 | Cloud ASR *(optional)* | Alibaba Cloud DashScope API key, or a MiMo key |
 
 ## Install & run
@@ -35,9 +39,24 @@ npm run build
 npm start
 ```
 
-## Audio: route the meeting into MeetingCopilot
+## Audio: choose all system audio or one application
 
-To capture a meeting app (Zoom / Teams / …) instead of your built-in mic:
+Use the audio-source selector in the title bar:
+
+1. Choose **All system audio** to capture every app without inventing a source
+   attribution.
+2. Under **Capture one application only**, choose a running Chrome, QQ, Zoom,
+   or other app. Only that app's audio is captured, and its stable bundle id is
+   attached to every transcript segment.
+3. Open the selector again after launching an app to refresh the list. Apps
+   that are not producing capturable audio do not produce transcript text.
+
+The first use asks for macOS system-audio recording permission. Capture,
+application identification, and PCM framing stay local; whether final text is
+uploaded depends on the ASR backend you choose.
+
+If your macOS version or a particular app is incompatible, use BlackHole as a
+fallback:
 
 1. **Install BlackHole** (2-channel build is enough):
    ```bash
@@ -49,9 +68,9 @@ To capture a meeting app (Zoom / Teams / …) instead of your built-in mic:
 3. **Send system output to it**: System Settings → Sound → Output → select the
    Multi-Output Device. Sound now plays through your speakers *and* mirrors
    into BlackHole.
-4. **Pick BlackHole in MeetingCopilot**: press **▶ Start** (grant microphone
-   permission on first use), then choose *BlackHole 2ch* in the input selector
-   next to the button.
+4. **Pick BlackHole in MeetingCopilot**: choose *BlackHole 2ch* in the title-bar
+   audio selector, then press **▶ Start** (grant microphone permission on first
+   use).
 
 Echo cancellation / noise suppression / auto gain are disabled on this channel
 so the virtual device's PCM arrives untouched; the separate **🎤** channel keeps
@@ -88,3 +107,11 @@ global hotkeys default to **Command+B** (hide/show) and **Command+Shift+S**
 
 - Settings / sessions / materials: `~/Library/Application Support/MeetingCopilot/` (plain JSON)
 - API keys: encrypted at rest via the macOS Keychain (`safeStorage`)
+- Audio / transcripts: `~/Documents/MeetingCopilot Recordings/` by default;
+  change it under Settings → Archive
+
+Start creates one aligned WAV under `audio/` for every enabled input and continuously
+appends `transcript.jsonl`, `transcript.md`, and `live.json`. If microphone
+access is denied, the other-party recording and transcript continue with an
+explicit warning. Obtain any required participant consent and follow applicable
+law, meeting policy, and organizational retention rules before recording.

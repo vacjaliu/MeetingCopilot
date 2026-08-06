@@ -1,11 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import type { TranscriptSegment } from '../../shared/transcript';
+import type { AudioSourceRef } from '../../shared/protocol';
+import { sourceDisplayName } from '../../shared/audioSource';
 import { useT } from '../i18n';
 
 interface SelPopup {
   text: string;
   x: number;
   y: number;
+  source?: AudioSourceRef;
+  speaker?: 'them' | 'me';
 }
 
 /**
@@ -24,8 +28,8 @@ export function TranscriptPanel({
   onClear,
 }: {
   segments: TranscriptSegment[];
-  partials?: { them?: string; me?: string };
-  onAsk: (text: string) => void;
+  partials?: Record<string, { text: string; speaker: 'them' | 'me'; source?: AudioSourceRef }>;
+  onAsk: (text: string, source?: AudioSourceRef, speaker?: 'them' | 'me') => void;
   onTranslate: (seg: TranscriptSegment) => void;
   onClear: () => void;
 }) {
@@ -56,11 +60,26 @@ export function TranscriptPanel({
     const anchor = s.anchorNode;
     if (!box || !anchor || !box.contains(anchor.nodeType === 3 ? anchor.parentNode : anchor)) return;
     const rect = s.getRangeAt(0).getBoundingClientRect();
-    setSel({ text, x: rect.left + rect.width / 2, y: rect.top });
+    const elementFor = (node: Node | null) => {
+      const element = node instanceof Element ? node : node?.parentElement;
+      return element?.closest<HTMLElement>('[data-segment-id]') ?? null;
+    };
+    const startBubble = elementFor(s.anchorNode);
+    const endBubble = elementFor(s.focusNode);
+    const segment = startBubble && startBubble === endBubble
+      ? segments.find((item) => String(item.id) === startBubble.dataset.segmentId)
+      : undefined;
+    setSel({
+      text,
+      x: rect.left + rect.width / 2,
+      y: rect.top,
+      source: segment?.source,
+      speaker: segment?.speaker,
+    });
   };
 
   const answerSel = () => {
-    if (sel) onAsk(sel.text);
+    if (sel) onAsk(sel.text, sel.source, sel.speaker);
     window.getSelection()?.removeAllRanges();
     setSel(null);
   };
@@ -80,9 +99,17 @@ export function TranscriptPanel({
         ) : (
           segments.map((s) => {
             const me = s.speaker === 'me';
+            const role = me
+              ? t.transcript.me
+              : sourceDisplayName(s.source, {
+                  remote: t.transcript.them,
+                  system: t.transcript.systemAudio,
+                  input: t.transcript.audioInput,
+                });
             return (
               <div
                 key={s.id}
+                data-segment-id={s.id}
                 className={`bubble ${me ? 'bubble-me' : 'bubble-them'}`}
                 title={t.transcript.bubbleTitle}
                 onClick={() => {
@@ -91,7 +118,7 @@ export function TranscriptPanel({
                   }
                 }}
               >
-                <div className="bubble-role">{me ? t.transcript.me : t.transcript.them}</div>
+                <div className="bubble-role">{role}</div>
                 <div className="bubble-text">{s.text}</div>
                 {(s.translation || s.translating) && (
                   <div className="bubble-trans">{s.translating ? t.transcript.translating : s.translation}</div>
@@ -114,35 +141,31 @@ export function TranscriptPanel({
                   >
                     {t.transcript.translateBtn}
                   </button>
-                  {!me && (
-                    <button
-                      className="bubble-ask"
-                      title={t.transcript.answerTitle}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onAsk(s.text);
-                      }}
-                    >
-                      {t.transcript.answerBtn}
-                    </button>
-                  )}
+                  <button
+                    className="bubble-ask"
+                    title={t.transcript.answerTitle}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onAsk(s.text, s.source, s.speaker);
+                    }}
+                  >
+                    {t.transcript.answerBtn}
+                  </button>
                 </div>
               </div>
             );
           })
         )}
-        {partials?.them && (
-          <div className="bubble bubble-them bubble-live">
-            <div className="bubble-role">{`${t.transcript.them} · ${t.transcript.live}`}</div>
-            <div className="bubble-text">{partials.them}</div>
+        {Object.entries(partials ?? {}).map(([key, partial]) => (
+          <div key={key} className={`bubble ${partial.speaker === 'me' ? 'bubble-me' : 'bubble-them'} bubble-live`}>
+            <div className="bubble-role">{`${sourceDisplayName(partial.source, {
+              remote: partial.speaker === 'me' ? t.transcript.me : t.transcript.them,
+              system: t.transcript.systemAudio,
+              input: t.transcript.audioInput,
+            })} · ${t.transcript.live}`}</div>
+            <div className="bubble-text">{partial.text}</div>
           </div>
-        )}
-        {partials?.me && (
-          <div className="bubble bubble-me bubble-live">
-            <div className="bubble-role">{`${t.transcript.me} · ${t.transcript.live}`}</div>
-            <div className="bubble-text">{partials.me}</div>
-          </div>
-        )}
+        ))}
         {!stick && (
           <button
             className="jump-bottom"

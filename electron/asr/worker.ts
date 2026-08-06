@@ -22,6 +22,7 @@ import { CloudAsrEngine } from './cloudEngine';
 import { AliyunRealtimeEngine } from './aliyunRealtimeEngine';
 import { LanguageRouter, type LidResult } from './langRouter';
 import type { WorkerInit, WorkerInMessage, WorkerOutMessage } from './contract';
+import type { AudioSourceRef } from '../../shared/protocol';
 
 // Electron utilityProcess exposes process.parentPort (MessageEvent-style).
 interface UtilPort {
@@ -50,6 +51,8 @@ interface PendingSegment {
   endTs: number;
   vadCloseTs: number;
   speaker: Channel;
+  inputKey: string;
+  source?: AudioSourceRef;
 }
 
 const MAX_QUEUE = 10;
@@ -59,8 +62,48 @@ const KEEPWARM_IDLE_MS = 45_000;
 const KEEPWARM_CHECK_MS = 15_000;
 
 let engine: AsrEngine | null = null;
-const vads: Record<Channel, VadSegmenter> = { them: new VadSegmenter(), me: new VadSegmenter() };
-const routers: Record<Channel, LanguageRouter> = { them: new LanguageRouter(), me: new LanguageRouter() };
+interface InputState {
+  key: string;
+  speaker: Channel;
+  source?: AudioSourceRef;
+  vad: VadSegmenter;
+  router: LanguageRouter;
+  stream: StreamingSession | null;
+  streamSource?: AudioSourceRef;
+  streamEpoch: number;
+  lastSpeechAt: number;
+  ring: { pcm: Float32Array; ms: number }[];
+}
+const inputStates = new Map<string, InputState>();
+let localPartials = false;
+
+function inputKey(speaker: Channel, source?: AudioSourceRef): string {
+  return source?.inputId || `${speaker}:${source?.kind ?? 'legacy'}:${source?.id ?? ''}`;
+}
+
+function stateFor(speaker: Channel, source?: AudioSourceRef): InputState {
+  const key = inputKey(speaker, source);
+  let state = inputStates.get(key);
+  if (!state) {
+    const vad = new VadSegmenter();
+    if (localPartials) vad.setPartialInterval(PARTIAL_INTERVAL_MS);
+    state = {
+      key,
+      speaker,
+      source,
+      vad,
+      router: new LanguageRouter(),
+      stream: null,
+      streamEpoch: 0,
+      lastSpeechAt: 0,
+      ring: [],
+    };
+    inputStates.set(key, state);
+  } else if (source) {
+    state.source = source;
+  }
+  return state;
+}
 let language: 'auto' | string = 'auto';
 let queue: PendingSegment[] = [];
 let transcribing = false;
@@ -72,14 +115,7 @@ let partialBusy = false;
 const PARTIAL_INTERVAL_MS = 1400;
 
 // ---- true-streaming backend state (backend === 'cloud-realtime') ----
-/** live WS session per channel; opened on speech-start, closed after idle */
-const streams: Record<Channel, StreamingSession | null> = { them: null, me: null };
-/** wallclock of each session's audio t=0 (maps service sentence times) */
-const streamEpoch: Record<Channel, number> = { them: 0, me: 0 };
-/** last time the channel's VAD saw speech (drives idle close) */
-const lastSpeechAt: Record<Channel, number> = { them: 0, me: 0 };
 /** ~300 ms pre-roll so the first syllable isn't clipped at session open */
-const ring: Record<Channel, { pcm: Float32Array; ms: number }[]> = { them: [], me: [] };
 const RING_MS = 300;
 /** close the WS after this much silence (cost gate; service dies at ~23 s idle anyway) */
 const STREAM_IDLE_CLOSE_MS = 10_000;
@@ -119,8 +155,8 @@ async function handleInit(init: WorkerInit): Promise<void> {
       const gpuSuspect = init.ep.includes('dml') && warmMs > 4000;
       post({ type: 'ready', loadMs: eng.loadMs, warmMs, ep: eng.ep, gpuSuspect });
       // live partials only for the local GPU engine (cloud = per-call cost)
-      vads.them.setPartialInterval(PARTIAL_INTERVAL_MS);
-      vads.me.setPartialInterval(PARTIAL_INTERVAL_MS);
+      localPartials = true;
+      for (const state of inputStates.values()) state.vad.setPartialInterval(PARTIAL_INTERVAL_MS);
     }
     post({ type: 'status', state: 'listening', queuedSegments: 0 });
   } catch (e) {
@@ -128,18 +164,31 @@ async function handleInit(init: WorkerInit): Promise<void> {
   }
 }
 
-function handleVadEvents(events: ReturnType<VadSegmenter['push']>, channel: Channel): void {
+function handleVadEvents(
+  events: ReturnType<VadSegmenter['push']>,
+  state: InputState,
+): void {
+  const channel = state.speaker;
+  const source = state.source;
   for (const ev of events) {
     if (ev.type === 'speech-start') {
       post({ type: 'status', state: 'speech', queuedSegments: queue.length });
     } else if (ev.type === 'partial') {
-      void doPartial(ev.pcm, channel);
+      void doPartial(ev.pcm, state);
     } else if (ev.type === 'segment') {
       if (queue.length >= MAX_QUEUE) {
         queue.shift();
         post({ type: 'error', message: 'transcribe queue overflow, dropped oldest segment', fatal: false });
       }
-      queue.push({ pcm: ev.pcm, startTs: ev.startTs, endTs: ev.endTs, vadCloseTs: Date.now(), speaker: channel });
+      queue.push({
+        pcm: ev.pcm,
+        startTs: ev.startTs,
+        endTs: ev.endTs,
+        vadCloseTs: Date.now(),
+        speaker: channel,
+        inputKey: state.key,
+        source,
+      });
       void pump();
     }
   }
@@ -148,15 +197,20 @@ function handleVadEvents(events: ReturnType<VadSegmenter['push']>, channel: Chan
 // ---- true-streaming path: VAD is only the session gate; the service does
 // sentence endpointing and pushes partial/final text itself ----
 
-function ensureStream(ch: Channel): void {
-  if (streams[ch] || !engine || !isStreamingEngine(engine)) return;
-  const ringDur = ring[ch].reduce((a, c) => a + c.ms, 0);
-  streamEpoch[ch] = Date.now() - ringDur;
-  const epoch = streamEpoch[ch];
+function ensureStream(state: InputState): void {
+  if (state.stream || !engine || !isStreamingEngine(engine)) return;
+  const ringDur = state.ring.reduce((a, c) => a + c.ms, 0);
+  state.streamEpoch = Date.now() - ringDur;
+  const epoch = state.streamEpoch;
+  state.streamSource = state.source;
+  const streamSource = state.source;
+  const ch = state.speaker;
   const session = engine.openSession(
     {
       onPartial: (text) => {
-        if (!shuttingDown && !isJunkTranscript(text)) post({ type: 'partial', speaker: ch, text });
+        if (!shuttingDown && !isJunkTranscript(text)) {
+          post({ type: 'partial', speaker: ch, text, source: streamSource });
+        }
       },
       onSentence: (s) => {
         if (shuttingDown || isJunkTranscript(s.text)) return;
@@ -167,6 +221,7 @@ function ensureStream(ch: Channel): void {
           text: s.text,
           lang: undefined,
           speaker: ch,
+          source: streamSource,
           audioMs: Math.max(0, s.endMs - s.beginMs),
           speechStartTs: epoch + s.beginMs,
           speechEndTs: epoch + s.endMs,
@@ -176,34 +231,57 @@ function ensureStream(ch: Channel): void {
         });
       },
       onError: (message) => {
-        streams[ch] = null;
-        if (!shuttingDown) post({ type: 'error', message: `streaming ASR (${ch}): ${message}`, fatal: false });
+        state.stream = null;
+        if (!shuttingDown) post({ type: 'error', message: `streaming ASR (${state.key}): ${message}`, fatal: false });
       },
     },
     { language },
   );
   // flush pre-roll first so the first syllable survives, then live frames follow
-  for (const c of ring[ch]) session.push(c.pcm);
-  ring[ch] = [];
-  streams[ch] = session;
-  console.log(`[worker] stream open ch=${ch}`);
+  for (const c of state.ring) session.push(c.pcm);
+  state.ring = [];
+  state.stream = session;
+  console.log(`[worker] stream open input=${state.key}`);
 }
 
-function closeStream(ch: Channel): void {
-  const s = streams[ch];
-  if (!s) return;
-  streams[ch] = null;
-  console.log(`[worker] stream close ch=${ch}`);
-  void s.close().catch(() => undefined);
+function closeStream(state: InputState): Promise<void> {
+  const s = state.stream;
+  if (!s) return Promise.resolve();
+  state.stream = null;
+  state.streamSource = undefined;
+  console.log(`[worker] stream close input=${state.key}`);
+  return s.close().catch(() => undefined);
 }
 
-function handleStreamingPcm(pcm: Float32Array, ch: Channel, captureTs: number): void {
-  const events = vads[ch].push(pcm, captureTs);
+async function flushAndDrain(requestId?: string): Promise<void> {
+  if (engine && isStreamingEngine(engine)) {
+    const closing: Promise<void>[] = [];
+    for (const state of inputStates.values()) {
+      state.vad.flush();
+      closing.push(closeStream(state));
+    }
+    await Promise.all(closing);
+  } else {
+    for (const state of inputStates.values()) handleVadEvents(state.vad.flush(), state);
+    while (transcribing || partialBusy || queue.length > 0) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 20));
+    }
+  }
+  post({ type: 'status', state: 'listening', queuedSegments: 0 });
+  if (requestId) post({ type: 'drained', requestId });
+}
+
+function handleStreamingPcm(
+  pcm: Float32Array,
+  state: InputState,
+  captureTs: number,
+): void {
+  const events = state.vad.push(pcm, captureTs);
   for (const ev of events) {
     if (ev.type === 'speech-start') {
-      lastSpeechAt[ch] = Date.now();
+      state.lastSpeechAt = Date.now();
       post({ type: 'status', state: 'speech', queuedSegments: 0 });
-      ensureStream(ch);
+      ensureStream(state);
     } else if (ev.type === 'segment') {
       // local VAD closed the utterance; keep the WS open for the service's own
       // finalization + possible follow-up sentence (idle timer reaps it)
@@ -211,19 +289,19 @@ function handleStreamingPcm(pcm: Float32Array, ch: Channel, captureTs: number): 
     }
     // 'partial' VAD events are meaningless here (service streams its own)
   }
-  if (vads[ch].state === 'speech') lastSpeechAt[ch] = Date.now();
+  if (state.vad.state === 'speech') state.lastSpeechAt = Date.now();
 
   const frameMs = (pcm.length / 16000) * 1000;
-  if (streams[ch]) {
+  if (state.stream) {
     // stream every frame (speech AND trailing silence) so the service's
     // sentence timing stays continuous; cost is bounded by the idle close
-    streams[ch]!.push(pcm);
+    state.stream.push(pcm);
   } else {
-    ring[ch].push({ pcm, ms: frameMs });
-    let held = ring[ch].reduce((a, c) => a + c.ms, 0);
-    while (held > RING_MS && ring[ch].length > 1) {
-      held -= ring[ch][0].ms;
-      ring[ch].shift();
+    state.ring.push({ pcm, ms: frameMs });
+    let held = state.ring.reduce((a, c) => a + c.ms, 0);
+    while (held > RING_MS && state.ring.length > 1) {
+      held -= state.ring[0].ms;
+      state.ring.shift();
     }
   }
 }
@@ -231,9 +309,9 @@ function handleStreamingPcm(pcm: Float32Array, ch: Channel, captureTs: number): 
 /** reap idle streaming sessions (nobody spoke for STREAM_IDLE_CLOSE_MS) */
 setInterval(() => {
   if (!engine || !isStreamingEngine(engine) || shuttingDown) return;
-  for (const ch of ['them', 'me'] as Channel[]) {
-    if (streams[ch] && vads[ch].state !== 'speech' && Date.now() - lastSpeechAt[ch] > STREAM_IDLE_CLOSE_MS) {
-      closeStream(ch);
+  for (const state of inputStates.values()) {
+    if (state.stream && state.vad.state !== 'speech' && Date.now() - state.lastSpeechAt > STREAM_IDLE_CLOSE_MS) {
+      closeStream(state);
     }
   }
 }, 2000).unref?.();
@@ -244,14 +322,14 @@ setInterval(() => {
  * already in flight (latest-wins). Uses the channel's sticky language to avoid
  * paying for LID on every partial.
  */
-async function doPartial(pcm: Float32Array, channel: Channel): Promise<void> {
+async function doPartial(pcm: Float32Array, state: InputState): Promise<void> {
   if (!engine || transcribing || partialBusy || queue.length > 0 || shuttingDown) return;
   partialBusy = true;
   try {
-    const lang = language === 'auto' ? routers[channel].currentLang : language;
+    const lang = language === 'auto' ? state.router.currentLang : language;
     const r = await engine.transcribe(pcm, lang);
     if (!isJunkTranscript(r.text) && !transcribing) {
-      post({ type: 'partial', speaker: channel, text: r.text });
+      post({ type: 'partial', speaker: state.speaker, text: r.text, source: state.source });
     }
   } catch {
     /* partials are best-effort */
@@ -265,7 +343,7 @@ async function pump(): Promise<void> {
   if (transcribing || partialBusy || !engine || shuttingDown) return;
   const seg = queue.shift();
   if (!seg) {
-    const speaking = vads.them.state === 'speech' || vads.me.state === 'speech';
+    const speaking = [...inputStates.values()].some((state) => state.vad.state === 'speech');
     post({ type: 'status', state: speaking ? 'speech' : 'listening', queuedSegments: 0 });
     return;
   }
@@ -276,7 +354,7 @@ async function pump(): Promise<void> {
 
   // 'auto' = real zh/en LID (one decoder step) + sticky routing; an explicit
   // setting bypasses detection entirely.
-  const router = routers[seg.speaker];
+  const router = inputStates.get(seg.inputKey)?.router ?? new LanguageRouter();
   let effLang: string = language;
   if (language === 'auto' && engine.detectZhEn) {
     let lid: LidResult | null = null;
@@ -312,6 +390,7 @@ async function pump(): Promise<void> {
         text: r.text,
         lang: r.lang ?? (effLang === 'auto' ? undefined : effLang),
         speaker: seg.speaker,
+        source: seg.source,
         audioMs,
         speechStartTs: seg.startTs,
         speechEndTs: seg.endTs,
@@ -344,30 +423,21 @@ listen((msg: WorkerInMessage) => {
               (msg.pcm as unknown as ArrayBufferView).buffer ?? (msg.pcm as unknown as ArrayBuffer),
             );
       const ch: Channel = msg.channel === 'me' ? 'me' : 'them';
-      if (isStreamingEngine(engine)) handleStreamingPcm(pcm, ch, msg.captureTs);
-      else handleVadEvents(vads[ch].push(pcm, msg.captureTs), ch);
+      const state = stateFor(ch, msg.source);
+      if (isStreamingEngine(engine)) handleStreamingPcm(pcm, state, msg.captureTs);
+      else handleVadEvents(state.vad.push(pcm, msg.captureTs), state);
       break;
     }
     case 'config':
       if (msg.language) language = msg.language;
       break;
     case 'flush':
-      if (engine && isStreamingEngine(engine)) {
-        vads.them.flush();
-        vads.me.flush();
-        closeStream('them');
-        closeStream('me');
-        post({ type: 'status', state: 'listening', queuedSegments: 0 });
-      } else {
-        handleVadEvents(vads.them.flush(), 'them');
-        handleVadEvents(vads.me.flush(), 'me');
-      }
+      void flushAndDrain(msg.requestId);
       break;
     case 'shutdown':
       shuttingDown = true;
       queue = [];
-      closeStream('them');
-      closeStream('me');
+      for (const state of inputStates.values()) closeStream(state);
       setImmediate(() => process.exit(0));
       break;
   }

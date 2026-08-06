@@ -114,6 +114,28 @@ describe('appendSegment', () => {
     expect(list[0].speaker).toBe('me');
   });
 
+  it('never merges fragments from different remote audio sources', () => {
+    let list: TranscriptSegment[] = [];
+    list = appendSegment(list, {
+      id: 1,
+      text: 'Chrome question',
+      startTs: 0,
+      endTs: 1000,
+      speaker: 'them',
+      source: { kind: 'application', label: 'Chrome' },
+    });
+    list = appendSegment(list, {
+      id: 2,
+      text: 'QQ question',
+      startTs: 1200,
+      endTs: 2000,
+      speaker: 'them',
+      source: { kind: 'application', label: 'QQ' },
+    });
+    expect(list).toHaveLength(2);
+    expect(list.map((s) => s.source?.label)).toEqual(['Chrome', 'QQ']);
+  });
+
   it('does not mutate the input array', () => {
     const list = [seg(1, 'a', 0, 1000)];
     const out = appendSegment(list, seg(2, 'b', 1500, 2000));

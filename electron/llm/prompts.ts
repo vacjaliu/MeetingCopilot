@@ -12,6 +12,7 @@
  */
 import type { ChatMessage } from './adapter';
 import { classifyQuestion, isLikelyQuestion, type QuestionKind } from '../../shared/textHeuristics';
+import { INTERVIEW_SYSTEM_PROMPT } from '../../shared/promptPresets';
 
 export { isLikelyQuestion, classifyQuestion };
 
@@ -86,8 +87,13 @@ export function smartClip(text: string, budget: number, priority: RegExp): strin
  * the LLM prewarm request and every real request share this prefix so the
  * provider's prefix cache (DeepSeek 0.1x pricing + faster prefill) hits.
  */
-export function buildStablePrefix(resume: string, jd: string, lang: AnswerLang): string {
-  const parts = [...PERSONA];
+export function buildStablePrefix(
+  resume: string,
+  jd: string,
+  lang: AnswerLang,
+  systemPrompt = INTERVIEW_SYSTEM_PROMPT,
+): string {
+  const parts = (systemPrompt.trim() || INTERVIEW_SYSTEM_PROMPT).split('\n');
   const r = resume.trim();
   const j = jd.trim();
   if (r) {
@@ -194,6 +200,8 @@ export interface AnswerPromptInput {
   background?: string;
   /** rolling interview memo (P1) — slow-changing block, its own message */
   memo?: string;
+  /** user-owned scene instruction shared by all Q&A modes */
+  systemPrompt?: string;
 }
 
 /** Keep the most recent lines within the char budget (oldest dropped first). */
@@ -230,10 +238,11 @@ export function buildVisionMessages(
   question: string,
   imageDataUrl: string,
   background?: string,
+  systemPrompt = INTERVIEW_SYSTEM_PROMPT,
 ): ChatMessage[] {
   const bg = (background ?? '').trim();
   const sys =
-    '你是会议助手。用户发来一张屏幕截图（通常是对方共享的 PPT/文档或一道题目）。用中文简明回答用户关于截图的问题；若是提问/题目，给出用户可以直接说的回答要点或解题思路。' +
+    `${systemPrompt.trim() || INTERVIEW_SYSTEM_PROMPT}\n\n用户发来一张屏幕截图（通常是对方共享的 PPT/文档或一道题目）。请结合截图作答；若是提问/题目，给出用户可以直接说的回答要点或解题思路。` +
     (bg
       ? `\n\n===== 本人资料与知识库（作答时优先采用） =====\n${bg.slice(0, MAX_BACKGROUND_CHARS)}\n===== 资料结束 =====`
       : '');
@@ -262,25 +271,28 @@ export function buildAnswerMessages(input: AnswerPromptInput): ChatMessage[] {
   const resume = (input.resume ?? '').trim() || (input.background ?? '').trim();
   const jd = (input.jd ?? '').trim();
 
-  // Free "随便问": raw pass-through — NO meeting-assistant persona, so identity
-  // / "which model are you" questions get the model's truthful answer. The
-  // transcript + KB are offered only as optional reference.
+  // Free questions retain the same explicit scene instruction. Reference
+  // material remains bounded and clearly separated from user intent.
   if (input.mode === 'free') {
     const refs: string[] = [];
     if (resume) refs.push(`【本人资料（简历）】\n${resume.slice(0, MAX_BACKGROUND_CHARS)}`);
     if (jd) refs.push(`【岗位JD】\n${jd.slice(0, MAX_BACKGROUND_CHARS)}`);
     if (context.length) refs.push(`【最近的对话转录】\n${context.join('\n')}`);
-    const msgs: ChatMessage[] = [];
-    if (refs.length) {
-      msgs.push({ role: 'system', content: `以下资料供参考（可用可不用）：\n\n${refs.join('\n\n')}` });
-    }
+    const scene = input.systemPrompt?.trim() || INTERVIEW_SYSTEM_PROMPT;
+    const msgs: ChatMessage[] = [{
+      role: 'system',
+      content: refs.length ? `${scene}\n\n以下资料供参考：\n\n${refs.join('\n\n')}` : scene,
+    }];
     msgs.push(...(input.history ?? []));
     msgs.push({ role: 'user', content: (input.freeQuestion ?? '').trim() });
     return msgs;
   }
 
   // segment / continuous: teleprompter with the stable prefix
-  const msgs: ChatMessage[] = [{ role: 'system', content: buildStablePrefix(resume, jd, lang) }];
+  const msgs: ChatMessage[] = [{
+    role: 'system',
+    content: buildStablePrefix(resume, jd, lang, input.systemPrompt),
+  }];
 
   const memo = (input.memo ?? '').trim();
   if (memo) {

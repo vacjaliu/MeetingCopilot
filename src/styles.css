@@ -12,8 +12,9 @@
 :root {
   /* answer-body font size (right pane only; ui.fontScale) */
   --answer-font-size: 16px;
+  --window-bg-opacity: 0.94;
 
-  --app-bg: rgba(22, 26, 34, 0.8);
+  --app-bg: rgba(22, 26, 34, var(--window-bg-opacity));
   --app-border: rgba(255, 255, 255, 0.1);
   --text: #e8eaf0;
   --text-body: #e3e8f2;
@@ -88,7 +89,7 @@
 }
 
 :root[data-theme='light'] {
-  --app-bg: rgba(246, 248, 251, 0.93);
+  --app-bg: rgba(246, 248, 251, var(--window-bg-opacity));
   --app-border: rgba(0, 0, 0, 0.16);
   --text: #1f2633;
   --text-body: #1c2434;
@@ -253,6 +254,20 @@ body {
   color: #fff;
 }
 
+.btn-record {
+  color: #ff4d57;
+  border-color: rgba(255, 77, 87, 0.5);
+  font-size: 18px;
+  line-height: 14px;
+  padding-inline: 9px;
+}
+
+.btn-record:hover:not(:disabled) {
+  color: #fff;
+  background: #d9363e;
+  border-color: #d9363e;
+}
+
 .btn-on {
   background: var(--on-bg);
   border-color: var(--on-border);
@@ -341,6 +356,34 @@ body {
   max-width: 90px;
   outline: none;
   -webkit-app-region: no-drag;
+}
+
+.audio-source-pill {
+  align-self: center;
+  max-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 3px 7px;
+  border: 1px solid var(--on-border);
+  border-radius: 999px;
+  background: var(--on-bg);
+  color: var(--on-text);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.status-error-message {
+  max-width: min(520px, 58vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.status-folder {
+  border: 0;
+  cursor: pointer;
+  font: inherit;
 }
 
 /* transient KB parse warning (e.g. scanned PDF with no text layer) */
@@ -602,12 +645,57 @@ body {
 
 /* ---------- settings ---------- */
 .settings {
-  padding: 12px;
+  display: grid;
+  grid-template-columns: 158px minmax(0, 1fr);
+  min-height: 290px;
+  max-height: 68vh;
   background: var(--settings-bg);
   border-bottom: 1px solid var(--border-1);
   flex-shrink: 0;
-  max-height: 60vh;
+  overflow: hidden;
+}
+
+.settings-tabs {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 8px;
+  border-right: 1px solid var(--border-1);
+  background: var(--surface-soft);
+}
+
+.settings-tab {
+  border: 1px solid transparent;
+  border-radius: 7px;
+  padding: 8px 10px;
+  color: var(--text-muted);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.settings-tab:hover {
+  background: var(--btn-bg);
+  color: var(--text);
+}
+
+.settings-tab.is-active {
+  color: var(--accent-text);
+  background: var(--accent-soft);
+  border-color: rgba(42, 109, 244, 0.38);
+}
+
+.settings-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.settings-scroll {
+  min-height: 0;
   overflow-y: auto;
+  padding: 12px 14px 6px;
 }
 
 .settings-row {
@@ -633,6 +721,113 @@ body {
   outline: none;
 }
 
+.settings-path-row {
+  display: flex;
+  gap: 7px;
+}
+
+.settings-path-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.settings-segmented {
+  display: inline-flex;
+  align-self: flex-start;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--btn-border);
+  border-radius: 8px;
+  background: var(--input-bg);
+}
+
+.settings-segmented button {
+  border: 0;
+  border-radius: 5px;
+  padding: 6px 16px;
+  color: var(--text-muted);
+  background: transparent;
+  cursor: pointer;
+}
+
+.settings-segmented button.is-active {
+  color: #fff;
+  background: var(--accent);
+}
+
+.settings-check {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 4px 0 10px;
+  color: var(--text-body);
+  font-size: 12px;
+}
+
+.settings-check input {
+  accent-color: var(--accent);
+}
+
+.settings-range {
+  width: 100%;
+  padding: 0 !important;
+  accent-color: var(--accent);
+}
+
+.settings-preset-actions,
+.audio-input-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.settings-prompt {
+  width: 100%;
+  resize: vertical;
+  min-height: 118px;
+  box-sizing: border-box;
+  background: var(--input-bg);
+  color: var(--text);
+  border: 1px solid var(--btn-border);
+  border-radius: 7px;
+  padding: 8px;
+  line-height: 1.5;
+  font: inherit;
+  user-select: text;
+}
+
+.audio-input-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.audio-input-card {
+  display: grid;
+  grid-template-columns: auto minmax(92px, 0.75fr) minmax(120px, 1.2fr) minmax(88px, 1fr) 72px auto;
+  gap: 6px;
+  align-items: center;
+  padding: 8px;
+  border: 1px solid var(--border-1);
+  border-radius: 8px;
+  background: var(--surface-soft);
+}
+
+.audio-input-card input:not([type='checkbox']),
+.audio-input-card select {
+  min-width: 0;
+  background: var(--input-bg);
+  color: var(--text);
+  border: 1px solid var(--btn-border);
+  border-radius: 6px;
+  padding: 6px;
+}
+
+.audio-input-enabled {
+  margin: 0;
+}
+
 .settings-row input:focus,
 .settings-row select:focus {
   border-color: var(--accent);
@@ -648,8 +843,19 @@ body {
 
 .settings-actions {
   display: flex;
+  align-items: center;
   gap: 8px;
   justify-content: flex-end;
+  padding: 9px 14px;
+  border-top: 1px solid var(--border-1);
+  background: var(--surface-soft);
+}
+
+.settings-error {
+  margin-right: auto;
+  color: var(--error-text);
+  font-size: 11px;
+  user-select: text;
 }
 
 /* ---------- status bar ---------- */

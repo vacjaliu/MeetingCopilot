@@ -12,9 +12,10 @@ import {
   safeStorage,
   screen,
   session,
+  shell,
 } from 'electron';
-import { readFileSync } from 'fs';
-import { join } from 'path';
+import { mkdirSync, readFileSync, statSync } from 'fs';
+import { basename, isAbsolute, join } from 'path';
 import {
   captureKindForPlatform,
   whisperExecutionProvidersForPlatform,
@@ -25,9 +26,13 @@ import { SettingsStore, plainCipher, type SecretCipher } from './settings';
 import { KnowledgeStore } from './knowledge';
 import { SessionStore } from './sessions';
 import { DOC_EXTENSIONS, extractDocText } from './docparse';
-import { basename } from 'path';
 import { chatOnce, chatStream, type ChatResult } from './llm/adapter';
 import { visionChat } from './llm/vision';
+import { CodexAppServerClient, serializeCodexMessages } from './codex/appServerClient';
+import { AppAudioCaptureHost } from './appAudioCaptureHost';
+import { RecordingArchiveManager } from './recording/archiveManager';
+import { expandRecordingHookPrompt, recordingHookPaths } from '../shared/recordingHook';
+import { sceneAllowsInterviewMaterials } from '../shared/sceneContext';
 import {
   buildAnswerMessages,
   buildMemoUpdateMessages,
@@ -43,7 +48,12 @@ import {
   type AsrEvent,
   type LlmAskPayload,
   type LlmEvent,
+  type RecordingEvent,
+  type RecordingHookRequest,
+  type RecordingHookResult,
+  type RecordingInfo,
   type SettingsPatch,
+  type VisionAskPayload,
 } from '../shared/protocol';
 import { mainStrings } from './uiStrings';
 
@@ -89,9 +99,14 @@ function bootstrap(): void {
   let settings: SettingsStore;
   let knowledge: KnowledgeStore;
   let sessionStore: SessionStore;
+  let recorder: RecordingArchiveManager;
   let osLang: UiLang = 'zh';
   const asr = new AsrHost();
+  const audioHelperPath = join(__dirname, '../native/meetingcopilot-audio-capture');
+  const appAudioLister = new AppAudioCaptureHost(audioHelperPath, () => undefined);
+  const appAudioCaptures = new Map<string, AppAudioCaptureHost>();
   const sidecar = new FunasrSidecar();
+  const codex = new CodexAppServerClient();
 
   /** main-process strings in the current UI language */
   const T = () => mainStrings(settings.data.ui.lang, osLang);
@@ -100,7 +115,12 @@ function bootstrap(): void {
   function publicSettings(): PublicSettings {
     const pub = settings.getPublic();
     pub.knowledge = { chars: knowledge.chars };
+    pub.recording.defaultDirectory = join(app.getPath('documents'), 'MeetingCopilot Recordings');
     return pub;
+  }
+
+  function sendRecordingEvent(event: RecordingEvent): void {
+    win?.webContents.send(IPC.recordingEvent, event);
   }
 
   function buildAsrOptions() {
@@ -135,6 +155,20 @@ function bootstrap(): void {
       language: a.language,
       cloud,
     };
+  }
+
+  /** Only restart ASR when its effective engine configuration changed. The
+   * settings dialog submits a complete form, so checking patch field presence
+   * alone would restart (and briefly break) transcription after saving a
+   * purely visual setting such as opacity. */
+  function asrRuntimeFingerprint(): string {
+    const a = settings.data.asr;
+    return JSON.stringify({
+      backend: a.backend,
+      cloud: { ...a.cloud, apiKey: settings.getCloudAsrApiKey() ?? '' },
+      realtime: { ...a.realtime, apiKey: settings.getRealtimeAsrApiKey() ?? '' },
+      localRealtime: a.localRealtime,
+    });
   }
 
   /** start the ASR worker; a local ws:// realtime backend auto-spawns the
@@ -243,7 +277,13 @@ function bootstrap(): void {
       }
       if (process.env.MC_E2E_SHOT) {
         const q = process.env.MC_E2E_SHOT;
-        const js = `(async()=>{const d=[];const done=new Promise(r=>{const off=window.mc.onLlmEvent(e=>{if(e.kind==='delta')d.push(e.text);else if(e.kind==='done'){off();r({ok:true,text:e.text||d.join('')});}else if(e.kind==='error'){off();r({ok:false,error:e.message});}});});window.mc.shotAsk({requestId:'e2e-shot',question:${JSON.stringify(q)}});return await done;})()`;
+        const imagePath = process.env.MC_E2E_SHOT_IMAGE;
+        let imageDataUrl: string | undefined;
+        if (imagePath) {
+          const mime = /\.jpe?g$/i.test(imagePath) ? 'image/jpeg' : 'image/png';
+          imageDataUrl = `data:${mime};base64,${readFileSync(imagePath).toString('base64')}`;
+        }
+        const js = `(async()=>{const d=[];const done=new Promise(r=>{const off=window.mc.onLlmEvent(e=>{if(e.kind==='delta')d.push(e.text);else if(e.kind==='done'){off();r({ok:true,text:e.text||d.join('')});}else if(e.kind==='error'){off();r({ok:false,error:e.message});}});});window.mc.shotAsk({requestId:'e2e-shot',question:${JSON.stringify(q)},imageDataUrl:${JSON.stringify(imageDataUrl)}});return await done;})()`;
         void win?.webContents
           .executeJavaScript(js, true)
           .then((r) => console.log('[e2e-shot]', JSON.stringify(r)))
@@ -268,9 +308,20 @@ function bootstrap(): void {
     settings = new SettingsStore(join(app.getPath('userData'), 'settings.json'), cipher(), osLang);
     knowledge = new KnowledgeStore(join(app.getPath('userData'), 'knowledge.md'));
     sessionStore = new SessionStore(join(app.getPath('userData'), 'sessions.json'));
+    const defaultRecordingDir = join(app.getPath('documents'), 'MeetingCopilot Recordings');
+    recorder = new RecordingArchiveManager(defaultRecordingDir);
+    const recoveryRoots = new Set([defaultRecordingDir, settings.data.recording.directory].filter(Boolean));
+    for (const root of recoveryRoots) {
+      for (const info of recorder.recoverIncomplete(root)) {
+        sendRecordingEvent({ kind: 'recovered', info });
+      }
+    }
 
-    // Electron's `audio: loopback` display-media source is Windows-only.
-    // macOS/Linux use a selectable ordinary input in the renderer instead.
+    // Grant the first display and system loopback directly. Electron 41's
+    // experimental macOS system picker can leave getDisplayMedia pending
+    // forever on current macOS; the direct CoreAudio loopback path is both
+    // observable and cancellable. App-specific capture is handled separately
+    // rather than pretending the whole-system mix belongs to a picked window.
     if (captureKindForPlatform(process.platform) === 'loopback') {
       session.defaultSession.setDisplayMediaRequestHandler((_request, callback) => {
         desktopCapturer
@@ -284,8 +335,105 @@ function bootstrap(): void {
     }
 
     // ---- IPC ----
-    ipcMain.on(IPC.capturePcm, (_e, buf: ArrayBuffer, captureTs: number, channel: 'them' | 'me') => {
-      asr.sendPcm(buf, captureTs, channel === 'me' ? 'me' : 'them');
+    ipcMain.on(
+      IPC.capturePcm,
+      (_e, buf: ArrayBuffer, captureTs: number, channel: 'them' | 'me', source?: import('../shared/protocol').AudioSourceRef) => {
+        const role = channel === 'me' ? 'me' : 'them';
+        const failed = recorder.writePcm(role, buf, captureTs, source, source?.inputId);
+        if (failed) sendRecordingEvent({ kind: 'error', info: failed, message: failed.warnings.at(-1) ?? '录音写入失败' });
+        asr.sendPcm(buf, captureTs, role, source);
+      },
+    );
+    ipcMain.handle(IPC.audioAppsList, async () => appAudioLister.listApps());
+    ipcMain.handle(
+      IPC.appAudioStart,
+      async (_e, input: { inputId: string; bundleId: string; name: string; label: string; role: 'them' | 'me' }) => {
+        const old = appAudioCaptures.get(input.inputId);
+        if (old) await old.stop();
+        const host = new AppAudioCaptureHost(audioHelperPath, (buf, captureTs, source) => {
+          const failed = recorder?.writePcm(input.role, buf, captureTs, source, input.inputId);
+          if (failed) sendRecordingEvent({ kind: 'error', info: failed, message: failed.warnings.at(-1) ?? '录音写入失败' });
+          asr.sendPcm(buf, captureTs, input.role, source);
+        });
+        appAudioCaptures.set(input.inputId, host);
+        try {
+          return await host.start(input, { inputId: input.inputId, label: input.label });
+        } catch (error) {
+          appAudioCaptures.delete(input.inputId);
+          throw error;
+        }
+      },
+    );
+    ipcMain.handle(IPC.appAudioStop, async (_e, inputId?: string) => {
+      if (inputId) {
+        const host = appAudioCaptures.get(inputId);
+        appAudioCaptures.delete(inputId);
+        await host?.stop();
+        return;
+      }
+      await Promise.all([...appAudioCaptures.values()].map((host) => host.stop()));
+      appAudioCaptures.clear();
+    });
+    ipcMain.handle(
+      IPC.recordingStart,
+      (_e, input: { sessionId: string; sessionName: string }): RecordingInfo | null => {
+        if (!settings.data.recording.enabled) return null;
+        try {
+          const info = recorder.start({
+            sessionId: input.sessionId,
+            sessionName: input.sessionName,
+            rootDir: settings.data.recording.directory || defaultRecordingDir,
+            inputs: settings.data.audio.inputs,
+            hookEnabled: settings.data.recording.codexHook?.enabled === true,
+          });
+          sendRecordingEvent({ kind: 'started', info });
+          return info;
+        } catch (error) {
+          const message = (error as Error).message;
+          sendRecordingEvent({ kind: 'error', message });
+          throw error;
+        }
+      },
+    );
+    ipcMain.handle(IPC.recordingPause, (): RecordingInfo | null => {
+      const info = recorder.pause();
+      if (info) sendRecordingEvent({ kind: 'paused', info });
+      return info;
+    });
+    ipcMain.handle(IPC.recordingResume, (): RecordingInfo | null => {
+      const info = recorder.resume();
+      if (info) sendRecordingEvent({ kind: 'resumed', info });
+      return info;
+    });
+    ipcMain.handle(
+      IPC.recordingStop,
+      (_e, input?: { error?: string }): RecordingInfo | null => {
+        const info = input?.error ? recorder.fail(input.error) : recorder.stop();
+        if (info) {
+          if (input?.error) sendRecordingEvent({ kind: 'error', info, message: input.error });
+          else sendRecordingEvent({ kind: 'stopped', info });
+        }
+        return info;
+      },
+    );
+    ipcMain.on(IPC.recordingWarn, (_e, message: string, inputId?: string) => {
+      if (!message.trim()) return;
+      if (inputId) recorder.markInputFailed(inputId, message.trim());
+      else recorder.addWarning(message.trim());
+      sendRecordingEvent({ kind: 'warning', message: message.trim(), info: recorder.active ?? undefined });
+    });
+    ipcMain.handle(IPC.recordingPickDir, async () => {
+      const result = await dialog.showOpenDialog({
+        title: '选择录音与逐字稿存盘目录',
+        defaultPath: settings.data.recording.directory || defaultRecordingDir,
+        properties: ['openDirectory', 'createDirectory'],
+      });
+      return result.canceled ? null : result.filePaths[0] ?? null;
+    });
+    ipcMain.handle(IPC.recordingOpenDir, async (_e, directory?: string) => {
+      const target = directory || recorder.active?.dir || settings.data.recording.directory || defaultRecordingDir;
+      mkdirSync(target, { recursive: true });
+      return shell.openPath(target);
     });
 
     // ---- P1-6: DeepSeek prefix-cache prewarm + keep-warm while capturing ----
@@ -302,13 +450,19 @@ function bootstrap(): void {
     /** same material fallback as llmAsk — prewarm MUST match real requests byte-for-byte */
     function stablePrefixFor(resume?: string, jd?: string): string {
       const hasMaterial = !!(resume || jd);
-      const effResume = resume || (hasMaterial ? '' : knowledge.text);
-      return buildStablePrefix(effResume, jd ?? '', settings.data.llm.answerLang);
+      const effResume = resume || (hasMaterial || !sceneAllowsInterviewMaterials(settings.data.llm.scene) ? '' : knowledge.text);
+      return buildStablePrefix(
+        effResume,
+        jd ?? '',
+        settings.data.llm.answerLang,
+        settings.data.llm.systemPrompt,
+      );
     }
 
     async function doPrewarm(prefix: string, reason: string): Promise<void> {
+      if ((settings.data.llm.provider ?? 'api') === 'codex') return;
       const apiKey = settings.getLlmApiKey();
-      if (!apiKey || settings.data.llm.answerWithVision) return; // vision path ≠ DeepSeek
+      if (!apiKey) return;
       lastPrefix = prefix;
       lastPrefixActivity = Date.now();
       try {
@@ -352,20 +506,60 @@ function bootstrap(): void {
         }, 60_000);
       }
     });
-    ipcMain.on(IPC.captureStopped, () => {
+    ipcMain.handle(IPC.captureStopped, async () => {
       console.log('[main] capture stopped');
       capturing = false;
       if (keepWarmTimer) {
         clearInterval(keepWarmTimer);
         keepWarmTimer = null;
       }
-      asr.flush();
+      const drained = await asr.flushAndWait();
+      if (!drained) recorder.addWarning('等待最终转写超时；将使用当前已落盘脚本继续');
+      return drained;
     });
     ipcMain.handle(IPC.settingsGet, () => publicSettings());
     // pull-based replay: renderer asks after subscribing, so instant-ready
     // cloud engines can't race the subscription (stuck "模型加载中" bug)
     ipcMain.handle(IPC.asrReplay, () => ({ ready: asr.lastReady, status: asr.lastStatus }));
     ipcMain.handle(IPC.settingsSet, (_e, patch: SettingsPatch) => {
+      if (patch.audio?.inputs && recorder.active) {
+        throw new Error('录音进行中，音频输入设置将在停止录音后才可修改');
+      }
+      if (patch.recording?.codexHook && recorder.active) {
+        throw new Error('录音进行中，停止后才能修改录音完成 Hook');
+      }
+      const provider = patch.llm?.provider ?? settings.data.llm.provider ?? 'api';
+      const visionProvider = patch.vision?.provider ?? settings.data.vision.provider ?? 'api';
+      const codexCwd = patch.llm?.codex?.cwd ?? settings.data.llm.codex?.cwd ?? '';
+      const effectiveHook = {
+        enabled: settings.data.recording.codexHook?.enabled ?? false,
+        prompt: settings.data.recording.codexHook?.prompt ?? '',
+        ...patch.recording?.codexHook,
+      };
+      if (effectiveHook.enabled && !effectiveHook.prompt.trim()) {
+        throw new Error('启用录音完成 Hook 时必须填写 Prompt');
+      }
+      if (provider === 'codex' || visionProvider === 'codex' || effectiveHook.enabled) {
+        if (!isAbsolute(codexCwd)) throw new Error(T().codexCwdAbsolute);
+        try {
+          if (!statSync(codexCwd).isDirectory()) throw new Error(T().codexCwdDirectory);
+        } catch (e) {
+          if ((e as Error).message === T().codexCwdDirectory) throw e;
+          throw new Error(T().codexCwdMissing);
+        }
+      }
+      const recordingDirectory = patch.recording?.directory;
+      if (recordingDirectory) {
+        if (!isAbsolute(recordingDirectory)) throw new Error('存盘目录必须是绝对路径');
+        try {
+          if (!statSync(recordingDirectory).isDirectory()) throw new Error('存盘路径不是目录');
+        } catch (error) {
+          if ((error as Error).message === '存盘路径不是目录') throw error;
+          throw new Error('存盘目录不存在');
+        }
+      }
+      const previousAsrRuntime = asrRuntimeFingerprint();
+      const previousAsrLanguage = settings.data.asr.language;
       settings.applyPatch(patch);
       if (patch.ui?.hotkeyToggle !== undefined || patch.ui?.hotkeyShot !== undefined) {
         registerHotkeys();
@@ -375,18 +569,20 @@ function bootstrap(): void {
       }
       // backend/cloud change => rebuild the ASR worker with the new engine.
       // language alone can hot-update without a restart.
-      if (
-        patch.asr &&
-        (patch.asr.backend !== undefined ||
-          patch.asr.cloud !== undefined ||
-          patch.asr.realtime !== undefined ||
-          patch.asr.localRealtime !== undefined)
-      ) {
+      if (patch.asr && previousAsrRuntime !== asrRuntimeFingerprint()) {
         void asr.stop().then(() => startAsr());
-      } else if (patch.asr?.language) {
+      } else if (patch.asr?.language && previousAsrLanguage !== settings.data.asr.language) {
         asr.setLanguage(patch.asr.language);
       }
       return publicSettings();
+    });
+    ipcMain.handle(IPC.codexPickCwd, async () => {
+      const r = await dialog.showOpenDialog({
+        title: T().codexPickCwdTitle,
+        defaultPath: settings.data.llm.codex?.cwd || app.getPath('home'),
+        properties: ['openDirectory', 'createDirectory'],
+      });
+      return r.canceled ? null : r.filePaths[0] ?? null;
     });
     ipcMain.handle(IPC.knowledgeImport, async () => {
       const r = await dialog.showOpenDialog({
@@ -517,17 +713,139 @@ function bootstrap(): void {
     ipcMain.on(IPC.appQuit, () => app.quit());
 
     // ---- LLM (R4): streaming answers; key stays in the main process ----
-    const llmControllers = new Map<string, AbortController>();
+    const llmControllers = new Map<string, { abort(): void }>();
+    const codexSessionThreads = new Map<string, string>();
+    const codexSessionQueues = new Map<string, Promise<void>>();
+
+    function runCodexAnswer(
+      payload: Pick<VisionAskPayload, 'requestId' | 'sessionId' | 'sessionName' | 'codexThreadId'>,
+      prompt: string,
+      sendEv: (event: LlmEvent) => void,
+      imageUrls?: string[],
+    ): void {
+      const reuseThread = settings.data.llm.codex?.reuseThread ?? true;
+      const sessionKey = payload.sessionId || payload.requestId;
+      if (reuseThread && payload.codexThreadId) {
+        codexSessionThreads.set(sessionKey, payload.codexThreadId);
+      }
+      llmControllers.set(payload.requestId, { abort: () => void codex.cancel(payload.requestId) });
+      const previous = reuseThread
+        ? codexSessionQueues.get(sessionKey) ?? Promise.resolve()
+        : Promise.resolve();
+      const answer = previous.catch(() => undefined).then(() =>
+        codex.answer({
+          requestId: payload.requestId,
+          cwd: settings.data.llm.codex?.cwd ?? '',
+          prompt,
+          imageUrls,
+          threadId: reuseThread ? codexSessionThreads.get(sessionKey) : undefined,
+          threadName: `MeetingCopilot · ${payload.sessionName?.trim() || 'Session'}`,
+          onThread: (threadId) => {
+            if (!reuseThread) return;
+            codexSessionThreads.set(sessionKey, threadId);
+            sendEv({ requestId: payload.requestId, kind: 'thread', threadId });
+          },
+          onDelta: (text) => sendEv({ requestId: payload.requestId, kind: 'delta', text }),
+        }),
+      );
+      const tail = answer.then(() => undefined, () => undefined);
+      if (reuseThread) {
+        codexSessionQueues.set(sessionKey, tail);
+        void tail.finally(() => {
+          if (codexSessionQueues.get(sessionKey) === tail) codexSessionQueues.delete(sessionKey);
+        });
+      }
+      void answer
+        .then((result) => sendEv({ requestId: payload.requestId, kind: 'done', text: result.text }))
+        .catch((error: Error) => {
+          console.error('[codex] request failed:', error.message);
+          sendEv({
+            requestId: payload.requestId,
+            kind: 'error',
+            message: error.message || T().codexUnavailable,
+          });
+        })
+        .finally(() => llmControllers.delete(payload.requestId));
+    }
+
+    ipcMain.handle(
+      IPC.recordingHookRun,
+      async (_e, payload: RecordingHookRequest): Promise<RecordingHookResult> => {
+        const config = settings.data.recording.codexHook;
+        if (!config?.enabled) return { runId: payload.recording.runId, status: 'skipped' };
+        const endedAt = payload.recording.endedAt ?? Date.now();
+        const paths = recordingHookPaths(payload.recording.dir);
+        if (!recorder.beginHook(payload.recording.runId, {
+          startedAt: Date.now(),
+          transcriptPath: paths.transcriptPath,
+          manifestPath: paths.manifestPath,
+        })) {
+          return { runId: payload.recording.runId, status: 'skipped' };
+        }
+        const requestId = `recording-hook-${payload.recording.runId}`;
+        const reuseThread = settings.data.llm.codex?.reuseThread ?? true;
+        const sessionKey = payload.sessionId || requestId;
+        if (reuseThread && payload.codexThreadId) codexSessionThreads.set(sessionKey, payload.codexThreadId);
+        try {
+          const expanded = expandRecordingHookPrompt(config.prompt, {
+            sessionName: payload.sessionName,
+            recordingDir: payload.recording.dir,
+            startedAt: payload.recording.startedAt,
+            endedAt,
+          });
+          const interviewMaterial = sceneAllowsInterviewMaterials(settings.data.llm.scene)
+            ? [
+                payload.resume?.trim() ? `【简历】\n${payload.resume.trim()}` : '',
+                payload.jd?.trim() ? `【岗位 JD】\n${payload.jd.trim()}` : '',
+              ].filter(Boolean).join('\n\n')
+            : '';
+          // Codex is intentionally read-only with tools disabled. Supplying the
+          // final transcript inline keeps the hook deterministic without wider access.
+          const transcript = readFileSync(paths.transcriptPath, 'utf8').slice(-120_000);
+          const promptParts = [expanded, `【最终逐字稿】\n${transcript}`];
+          if (interviewMaterial) promptParts.push(interviewMaterial);
+          const prompt = promptParts.join('\n\n');
+          const result = await codex.answer({
+            requestId,
+            cwd: settings.data.llm.codex?.cwd ?? '',
+            prompt,
+            threadId: reuseThread ? codexSessionThreads.get(sessionKey) : undefined,
+            threadName: `MeetingCopilot · ${payload.sessionName.trim() || 'Session'} · 录音完成 · ${new Date(endedAt).toISOString()}`,
+            onThread: (threadId) => {
+              if (reuseThread) codexSessionThreads.set(sessionKey, threadId);
+            },
+            onDelta: () => undefined,
+          });
+          recorder.finishHook(payload.recording.runId, {
+            status: 'succeeded',
+            threadId: result.threadId,
+          });
+          return {
+            runId: payload.recording.runId,
+            status: 'succeeded',
+            threadId: result.threadId,
+            text: result.text,
+          };
+        } catch (error) {
+          const message = ((error as Error).message || T().codexUnavailable).slice(0, 1000);
+          recorder.finishHook(payload.recording.runId, { status: 'failed', error: message });
+          return { runId: payload.recording.runId, status: 'failed', error: message };
+        }
+      },
+    );
+
     ipcMain.on(IPC.llmAsk, (_e, payload: LlmAskPayload) => {
       const sendEv = (ev: LlmEvent) => win?.webContents.send(IPC.llmEvent, ev);
-      const apiKey = settings.getLlmApiKey();
-      if (!apiKey) {
-        sendEv({ requestId: payload.requestId, kind: 'error', message: T().noApiKey });
-        return;
-      }
-      const ac = new AbortController();
-      llmControllers.set(payload.requestId, ac);
       const isTranslate = payload.mode === 'translate';
+      const visionMode = !isTranslate;
+      const visionProvider = settings.data.vision.provider ?? 'api';
+      const useVisionApi = visionMode && visionProvider === 'api';
+      // Translation stays on the configured text API. In multimodal mode the
+      // vision provider is authoritative and can independently select Codex.
+      const useCodex =
+        !isTranslate &&
+        (visionMode ? visionProvider === 'codex' : (settings.data.llm.provider ?? 'api') === 'codex');
+      const reuseCodexThread = settings.data.llm.codex?.reuseThread ?? true;
       // session dual-slot material first; the global default KB only fills in
       // when the session has nothing (translate stays a clean pass-through)
       const hasMaterial = !!(payload.resume || payload.jd || payload.background);
@@ -537,29 +855,44 @@ function bootstrap(): void {
         freeQuestion: payload.freeQuestion,
         recentTranscript: payload.recentTranscript,
         answerLang: payload.answerLang ?? settings.data.llm.answerLang,
-        history: payload.history,
+        // A resumed Codex thread already owns its complete conversation. Keep
+        // renderer history only for new/non-reused threads and API requests.
+        history: useCodex && reuseCodexThread && payload.codexThreadId ? undefined : payload.history,
         resume: isTranslate ? undefined : payload.resume,
         jd: isTranslate ? undefined : payload.jd,
         memo: isTranslate ? undefined : payload.memo,
-        background: isTranslate ? undefined : payload.background || (hasMaterial ? undefined : knowledge.text),
+        background: isTranslate
+          ? undefined
+          : payload.background || (hasMaterial || !sceneAllowsInterviewMaterials(settings.data.llm.scene) ? undefined : knowledge.text),
+        systemPrompt: isTranslate ? undefined : settings.data.llm.systemPrompt,
       });
 
-      // "answer with multimodal": route through the vision provider (proxy-aware,
-      // non-streaming). Otherwise stream from the text LLM (direct, fastest).
-      const useVision =
-        settings.data.llm.answerWithVision &&
-        payload.mode !== 'translate' &&
-        !!settings.data.vision.baseUrl &&
-        !!settings.data.vision.model &&
-        !!settings.getVisionApiKey();
-
       // a real answer request refreshes the provider-side prefix cache itself
-      if (!isTranslate && !useVision && payload.mode !== 'free') {
+      if (!useCodex && !isTranslate && !visionMode && payload.mode !== 'free') {
         lastPrefix = stablePrefixFor(payload.resume || payload.background, payload.jd);
         lastPrefixActivity = Date.now();
       }
 
-      const work = useVision
+      if (useCodex) {
+        runCodexAnswer(payload, serializeCodexMessages(messages), sendEv);
+        return;
+      }
+
+      const apiKey = settings.getLlmApiKey();
+      if (
+        useVisionApi &&
+        (!settings.data.vision.baseUrl || !settings.data.vision.model || !settings.getVisionApiKey())
+      ) {
+        sendEv({ requestId: payload.requestId, kind: 'error', message: T().noVision });
+        return;
+      }
+      if (!useVisionApi && !apiKey) {
+        sendEv({ requestId: payload.requestId, kind: 'error', message: T().noApiKey });
+        return;
+      }
+      const ac = new AbortController();
+      llmControllers.set(payload.requestId, ac);
+      const work = useVisionApi
         ? visionChat(
             {
               baseUrl: settings.data.vision.baseUrl!,
@@ -574,7 +907,7 @@ function bootstrap(): void {
             return { text };
           })
         : chatStream(
-            { baseUrl: settings.data.llm.baseUrl, model: settings.data.llm.model, apiKey },
+            { baseUrl: settings.data.llm.baseUrl, model: settings.data.llm.model, apiKey: apiKey! },
             messages,
             { onDelta: (text) => sendEv({ requestId: payload.requestId, kind: 'delta', text }) },
             ac.signal,
@@ -609,7 +942,8 @@ function bootstrap(): void {
       IPC.memoUpdate,
       async (_e, p: { memo: string; question: string; answer: string }): Promise<string> => {
         const apiKey = settings.getLlmApiKey();
-        if (!apiKey) return '';
+        const activeProvider = settings.data.vision.provider ?? 'api';
+        if (activeProvider === 'codex' || !apiKey) return '';
         try {
           const r = await chatOnce(
             { baseUrl: settings.data.llm.baseUrl, model: settings.data.llm.model, apiKey },
@@ -641,11 +975,12 @@ function bootstrap(): void {
     // the capture automatically (content protection). ----
     ipcMain.on(
       IPC.shotAsk,
-      (_e, payload: { requestId: string; question: string; background?: string; imageDataUrl?: string }) => {
+      (_e, payload: VisionAskPayload) => {
       const sendEv = (ev: LlmEvent) => win?.webContents.send(IPC.llmEvent, ev);
       const vision = settings.data.vision;
+      const useCodex = (vision.provider ?? 'api') === 'codex';
       const apiKey = settings.getVisionApiKey();
-      if (!vision.baseUrl || !vision.model || !apiKey) {
+      if (!useCodex && (!vision.baseUrl || !vision.model || !apiKey)) {
         sendEv({
           requestId: payload.requestId,
           kind: 'error',
@@ -653,19 +988,42 @@ function bootstrap(): void {
         });
         return;
       }
-      const ac = new AbortController();
-      llmControllers.set(payload.requestId, ac);
       // region mode provides a pre-cropped image; else capture the full screen
       const imgP = payload.imageDataUrl
         ? Promise.resolve(payload.imageDataUrl)
         : desktopCapturer
             .getSources({ types: ['screen'], thumbnailSize: { width: 1600, height: 900 } })
             .then((sources) => sources[0].thumbnail.toDataURL());
+      if (useCodex) {
+        void imgP
+          .then((dataUrl) => {
+            const messages = buildVisionMessages(
+              payload.question,
+              dataUrl,
+              payload.background || (sceneAllowsInterviewMaterials(settings.data.llm.scene) ? knowledge.text : ''),
+              settings.data.llm.systemPrompt,
+            );
+            runCodexAnswer(payload, serializeCodexMessages(messages), sendEv, [dataUrl]);
+          })
+          .catch((error: Error) => {
+            console.error('[vision] capture failed:', error.message);
+            sendEv({ requestId: payload.requestId, kind: 'error', message: error.message });
+          });
+        return;
+      }
+
+      const ac = new AbortController();
+      llmControllers.set(payload.requestId, ac);
       imgP
         .then((dataUrl) =>
           visionChat(
-            { baseUrl: vision.baseUrl!, model: vision.model!, apiKey, proxyUrl: vision.proxyUrl },
-            buildVisionMessages(payload.question, dataUrl, payload.background || knowledge.text),
+            { baseUrl: vision.baseUrl!, model: vision.model!, apiKey: apiKey!, proxyUrl: vision.proxyUrl },
+          buildVisionMessages(
+            payload.question,
+            dataUrl,
+            payload.background || (sceneAllowsInterviewMaterials(settings.data.llm.scene) ? knowledge.text : ''),
+            settings.data.llm.systemPrompt,
+          ),
             ac.signal,
           ),
         )
@@ -683,6 +1041,7 @@ function bootstrap(): void {
 
     // ---- ASR: warm the worker at launch (PLAN §6.3) ----
     asr.onEvent((ev: AsrEvent) => {
+      recorder.handleAsrEvent(ev);
       if (ev.kind === 'segment') {
         const e2e = ev.timings.inferEndTs - ev.timings.speechEndTs;
         console.log(`[asr] #${ev.id} (${ev.lang ?? '?'}, ${ev.audioMs}ms audio, e2e ${e2e}ms) ${ev.text}`);
@@ -713,6 +1072,9 @@ function bootstrap(): void {
     globalShortcut.unregisterAll();
     void asr.stop();
     void sidecar.stop();
+    recorder?.stop();
+    for (const host of appAudioCaptures.values()) void host.stop();
+    codex.stop();
   });
 
   app.on('window-all-closed', () => {

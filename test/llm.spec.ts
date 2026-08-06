@@ -102,19 +102,20 @@ describe('buildAnswerMessages', () => {
     expect(sys).toContain('绝不编造');
   });
 
-  it('free mode passes the user question through', () => {
+  it('free mode keeps the scene prompt and passes the user question through', () => {
     const msgs = buildAnswerMessages({
       mode: 'free',
       freeQuestion: '帮我总结一下刚才的对话',
       recentTranscript: [],
     });
-    // no context/KB => no system prompt at all, just the raw question
-    expect(msgs).toHaveLength(1);
-    expect(msgs[0].role).toBe('user');
-    expect(msgs[0].content).toBe('帮我总结一下刚才的对话');
+    expect(msgs).toHaveLength(2);
+    expect(msgs[0].role).toBe('system');
+    expect(msgs[0].content).toContain('面试提词器');
+    expect(msgs[1].role).toBe('user');
+    expect(msgs[1].content).toBe('帮我总结一下刚才的对话');
   });
 
-  it('free mode does NOT inject the meeting-assistant persona (truthful model identity)', () => {
+  it('free mode combines the configured scene with bounded reference material', () => {
     const withCtx = buildAnswerMessages({
       mode: 'free',
       freeQuestion: '你是什么模型',
@@ -122,11 +123,16 @@ describe('buildAnswerMessages', () => {
       background: '我的简历',
     });
     const joined = JSON.stringify(withCtx);
-    expect(joined).not.toContain('实时会议/面试助手');
-    expect(joined).not.toContain('帮用户想好接下来怎么回答');
-    // reference material is offered, not a persona
+    expect(joined).toContain('面试提词器');
     expect(joined).toContain('供参考');
     expect(withCtx[withCtx.length - 1].content).toBe('你是什么模型');
+  });
+
+  it('applies a custom system prompt to normal and free questions', () => {
+    const segment = buildAnswerMessages({ mode: 'segment', question: 'x', recentTranscript: [], systemPrompt: '会议自定义指令' });
+    const free = buildAnswerMessages({ mode: 'free', freeQuestion: 'x', recentTranscript: [], systemPrompt: '会议自定义指令' });
+    expect(segment[0].content).toContain('会议自定义指令');
+    expect(free[0].content).toContain('会议自定义指令');
   });
 
   it('answerLang hook steers the reply language (default chinese)', () => {
