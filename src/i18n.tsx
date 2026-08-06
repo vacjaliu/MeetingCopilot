@@ -1,6 +1,7 @@
 import { createContext, useContext, type ReactNode } from 'react';
 import type { UiLang } from '../shared/protocol';
 import { RECORDING_CONTROL_TEXT } from '../shared/recordingPresentation';
+import { ANSWER_FONT_SIZE_PX } from '../shared/typography';
 
 /**
  * UI language dictionaries (R: 界面语言). Typed nested objects instead of
@@ -243,9 +244,9 @@ const zh = {
     themeLight: '浅色',
     themeSystem: '跟随系统',
     fontScaleLabel: '答案字号（只影响右栏答案正文）',
-    fontSmall: '小（13px）',
-    fontMedium: '中（16px，默认）',
-    fontLarge: '大（19px）',
+    fontSmall: `小（${ANSWER_FONT_SIZE_PX.small}px）`,
+    fontMedium: `中（${ANSWER_FONT_SIZE_PX.medium}px，默认）`,
+    fontLarge: `大（${ANSWER_FONT_SIZE_PX.large}px）`,
     opacityLabel: '背景透明度',
     opacityHint: '只调整窗口背景，不降低文字、按钮和输入内容的清晰度。',
     otherSection: '其他',
@@ -496,9 +497,9 @@ const en: Dict = {
     themeLight: 'Light',
     themeSystem: 'Follow system',
     fontScaleLabel: 'Answer font size (right pane body only)',
-    fontSmall: 'Small (13px)',
-    fontMedium: 'Medium (16px, default)',
-    fontLarge: 'Large (19px)',
+    fontSmall: `Small (${ANSWER_FONT_SIZE_PX.small}px)`,
+    fontMedium: `Medium (${ANSWER_FONT_SIZE_PX.medium}px, default)`,
+    fontLarge: `Large (${ANSWER_FONT_SIZE_PX.large}px)`,
     opacityLabel: 'Background opacity',
     opacityHint: 'Changes background surfaces only; text, buttons and inputs stay fully opaque.',
     otherSection: 'Other',

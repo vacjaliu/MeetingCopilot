@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { conversationListLabel, deriveConversationTitle } from '../shared/sessionPresentation';
 import { RECORDING_CONTROL_TEXT, recordingPrimaryLabel } from '../shared/recordingPresentation';
+import { ANSWER_FONT_SIZE_PX, answerFontSize } from '../shared/typography';
 
 describe('conversation presentation', () => {
   it('shows date and time before the persisted title', () => {
@@ -19,5 +20,12 @@ describe('conversation presentation', () => {
     ]);
     expect(RECORDING_CONTROL_TEXT.zh.pauseTitle).toBe('暂停录制不会触发结束后的自定义动作。');
     expect(RECORDING_CONTROL_TEXT.zh.stopTitle).toBe('停止录制，触发结束后的自定义动作。');
+  });
+
+  it('keeps the default answer body aligned with the 13px transcript body', () => {
+    expect(ANSWER_FONT_SIZE_PX).toEqual({ small: 12, medium: 13, large: 15 });
+    expect(answerFontSize(undefined)).toBe('13px');
+    expect(answerFontSize('small')).toBe('12px');
+    expect(answerFontSize('large')).toBe('15px');
   });
 });
