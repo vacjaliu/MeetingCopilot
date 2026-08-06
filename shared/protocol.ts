@@ -113,7 +113,7 @@ export interface TranscriptAuditResult {
 export interface SettingsFile {
   version: 1;
   llm: {
-    /** explicit routing; older files default to 'api' */
+    /** explicit routing; missing fields default to local Codex */
     provider?: AnswerProvider;
     baseUrl: string;
     model: string;
@@ -134,7 +134,7 @@ export interface SettingsFile {
     };
   };
   vision: {
-    /** explicit routing; older files default to 'api' */
+    /** explicit routing; missing fields default to local Codex */
     provider?: AnswerProvider;
     baseUrl?: string;
     model?: string;
@@ -176,7 +176,7 @@ export interface SettingsFile {
     /** global hotkey for region-screenshot Q&A */
     hotkeyShot: string;
     opacity: number;
-    /** answer-body font size (small=13px / medium=16px / large=19px) */
+    /** answer-body font size (small=12px / medium=13px / large=15px) */
     fontScale: FontScale;
     theme: ThemeMode;
     /** UI display language; absent = follow OS locale (zh → zh, else en) */
@@ -423,6 +423,7 @@ export type LlmEvent =
   | { requestId: string; kind: 'delta'; text: string }
   | { requestId: string; kind: 'thread'; threadId: string }
   | { requestId: string; kind: 'done'; text: string }
+  | { requestId: string; kind: 'cancelled' }
   | { requestId: string; kind: 'error'; message: string };
 
 // ---------- IPC channel names ----------

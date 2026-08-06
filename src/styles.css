@@ -943,6 +943,28 @@ body {
   margin-bottom: 8px;
 }
 
+.settings-material-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.settings-material-slot {
+  display: flex;
+  flex: 1 1 220px;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+}
+
+.settings-material-slot .settings-hint {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .settings-prompt {
   width: 100%;
   resize: vertical;

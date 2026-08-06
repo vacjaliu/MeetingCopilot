@@ -3,7 +3,12 @@ import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { SettingsStore, defaultSettings, type SecretCipher } from '../electron/settings';
-import { INTERVIEW_SYSTEM_PROMPT, MEETING_SYSTEM_PROMPT } from '../shared/promptPresets';
+import {
+  DEFAULT_CODEX_WORKING_DIRECTORY,
+  INTERVIEW_SYSTEM_PROMPT,
+  MEETING_SYSTEM_PROMPT,
+} from '../shared/promptPresets';
+import { DEFAULT_RECORDING_HOOK_PROMPT } from '../shared/recordingHook';
 
 const fakeCipher: SecretCipher = {
   available: () => true,
@@ -33,7 +38,7 @@ describe('SettingsStore', () => {
     expect(s.data.recording).toEqual({
       enabled: true,
       directory: '',
-      codexHook: { enabled: false, prompt: '' },
+      codexHook: { enabled: true, prompt: DEFAULT_RECORDING_HOOK_PROMPT },
     });
     expect(s.getPublic().audio.inputs).toMatchObject([
       { label: '对方', role: 'them', enabled: true },
@@ -82,9 +87,12 @@ describe('SettingsStore', () => {
     expect(JSON.stringify(s.getPublic())).not.toContain('sk-vision');
   });
 
-  it('defaults to the editable interview system prompt', () => {
+  it('defaults to the editable DemoVault meeting system prompt', () => {
     const s = new SettingsStore(file, fakeCipher);
-    expect(s.getPublic().llm.systemPrompt).toContain('面试提词器');
+    expect(s.getPublic().llm.scene).toBe('meeting');
+    expect(s.getPublic().llm.systemPrompt).toBe(MEETING_SYSTEM_PROMPT);
+    expect(s.getPublic().llm.systemPrompt).toContain(DEFAULT_CODEX_WORKING_DIRECTORY);
+    expect(s.getPublic().llm.systemPrompt).toContain('DemoVault 知识库');
     s.applyPatch({ llm: { systemPrompt: '会议场景提示' } });
     expect(s.getPublic().llm.systemPrompt).toBe('会议场景提示');
   });
@@ -96,7 +104,7 @@ describe('SettingsStore', () => {
     expect(new SettingsStore(file, fakeCipher).getPublic().llm.scene).toBe('custom');
   });
 
-  it('persists scene and disabled-by-default recording Codex hook', () => {
+  it('persists scene and recording Codex hook overrides', () => {
     const s = new SettingsStore(file, fakeCipher);
     s.applyPatch({
       llm: { scene: 'meeting', systemPrompt: MEETING_SYSTEM_PROMPT },
@@ -172,7 +180,7 @@ describe('SettingsStore', () => {
     expect(s.getPublic().llm.apiKeySet).toBe(false);
   });
 
-  it('defaults ui theme=dark and fontScale=medium (16px answer body)', () => {
+  it('defaults ui theme=dark and fontScale=medium (13px answer body)', () => {
     const s = new SettingsStore(file, fakeCipher);
     expect(s.data.ui.theme).toBe('dark');
     expect(s.data.ui.fontScale).toBe('medium');
@@ -180,11 +188,43 @@ describe('SettingsStore', () => {
     expect(s.getPublic().ui.fontScale).toBe('medium');
   });
 
-  it('defaults to API answers and a reusable local Codex thread', () => {
+  it('defaults text and vision answers to local Codex in DemoVault', () => {
     const s = new SettingsStore(file, fakeCipher);
-    expect(s.getPublic().llm.provider).toBe('api');
-    expect(s.getPublic().vision.provider).toBe('api');
-    expect(s.getPublic().llm.codex).toEqual({ cwd: '', reuseThread: true });
+    expect(s.getPublic().llm.provider).toBe('codex');
+    expect(s.getPublic().vision.provider).toBe('codex');
+    expect(s.getPublic().llm.codex).toEqual({ cwd: DEFAULT_CODEX_WORKING_DIRECTORY, reuseThread: true });
+  });
+
+  it('fills missing fields with the new meeting and local Codex defaults', () => {
+    writeFileSync(file, JSON.stringify({ version: 1, llm: { model: 'legacy-model' }, recording: {} }), 'utf8');
+    const saved = new SettingsStore(file, fakeCipher).getPublic();
+    expect(saved.llm.scene).toBe('meeting');
+    expect(saved.llm.systemPrompt).toBe(MEETING_SYSTEM_PROMPT);
+    expect(saved.llm.provider).toBe('codex');
+    expect(saved.vision.provider).toBe('codex');
+    expect(saved.llm.codex.cwd).toBe(DEFAULT_CODEX_WORKING_DIRECTORY);
+    expect(saved.recording.codexHook).toEqual({ enabled: true, prompt: DEFAULT_RECORDING_HOOK_PROMPT });
+  });
+
+  it('preserves explicitly stored scene providers directory and hook settings', () => {
+    writeFileSync(file, JSON.stringify({
+      version: 1,
+      llm: {
+        provider: 'api',
+        scene: 'interview',
+        systemPrompt: INTERVIEW_SYSTEM_PROMPT,
+        codex: { cwd: '/tmp/explicit-project', reuseThread: false },
+      },
+      vision: { provider: 'api' },
+      recording: { codexHook: { enabled: false, prompt: '我的自定义 Hook' } },
+    }), 'utf8');
+    const saved = new SettingsStore(file, fakeCipher).getPublic();
+    expect(saved.llm.scene).toBe('interview');
+    expect(saved.llm.systemPrompt).toBe(INTERVIEW_SYSTEM_PROMPT);
+    expect(saved.llm.provider).toBe('api');
+    expect(saved.vision.provider).toBe('api');
+    expect(saved.llm.codex).toEqual({ cwd: '/tmp/explicit-project', reuseThread: false });
+    expect(saved.recording.codexHook).toEqual({ enabled: false, prompt: '我的自定义 Hook' });
   });
 
   it('round-trips the Codex provider settings without clobbering API config', () => {

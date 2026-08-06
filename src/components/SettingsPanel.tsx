@@ -121,16 +121,16 @@ export function SettingsPanel({
 }) {
   const t = useT();
   const [activeTab, setActiveTab] = useState<SettingsTab>('answer');
-  const [answerProvider, setAnswerProvider] = useState<AnswerProvider>(settings.llm.provider ?? 'api');
+  const [answerProvider, setAnswerProvider] = useState<AnswerProvider>(settings.llm.provider ?? 'codex');
   const [baseUrl, setBaseUrl] = useState(settings.llm.baseUrl);
   const [model, setModel] = useState(settings.llm.model);
   const [systemPrompt, setSystemPrompt] = useState(settings.llm.systemPrompt);
-  const [scene, setScene] = useState<SceneMode>(settings.llm.scene ?? 'interview');
+  const [scene, setScene] = useState<SceneMode>(settings.llm.scene ?? 'meeting');
   const [apiKey, setApiKey] = useState('');
   const [language, setLanguage] = useState<AsrLanguage>(settings.asr.language);
   const [hotkey, setHotkey] = useState(settings.ui.hotkeyToggle);
   const [visionBaseUrl, setVisionBaseUrl] = useState(settings.vision.baseUrl ?? '');
-  const [visionProvider, setVisionProvider] = useState<AnswerProvider>(settings.vision.provider ?? 'api');
+  const [visionProvider, setVisionProvider] = useState<AnswerProvider>(settings.vision.provider ?? 'codex');
   const [visionModel, setVisionModel] = useState(settings.vision.model ?? '');
   const [visionApiKey, setVisionApiKey] = useState('');
   const [visionProxy, setVisionProxy] = useState(settings.vision.proxyUrl ?? '');
@@ -409,27 +409,29 @@ export function SettingsPanel({
               ? '材料仅保存在当前问答会话，并只在面试场景参与普通问答、截图提问和录音完成 Hook。'
               : 'Materials stay in the current Q&A session and are used only in interview mode.'}
           </div>
-          <div className="settings-preset-actions">
-            <button type="button" className="btn" onClick={() => onPickKb('resume')}>
-              {t.uiLang === 'zh' ? INTERVIEW_UPLOAD_LABELS.resume : 'Upload resume'}
-            </button>
-            {resumeName && (
-              <>
-                <span className="settings-hint">{resumeName} · {resumeChars ?? 0} chars</span>
-                <button type="button" className="btn" onClick={() => onClearKb('resume')}>×</button>
-              </>
-            )}
-          </div>
-          <div className="settings-preset-actions">
-            <button type="button" className="btn" onClick={() => onPickKb('jd')}>
-              {t.uiLang === 'zh' ? INTERVIEW_UPLOAD_LABELS.jd : 'Upload JD'}
-            </button>
-            {jdName && (
-              <>
-                <span className="settings-hint">{jdName} · {jdChars ?? 0} chars</span>
-                <button type="button" className="btn" onClick={() => onClearKb('jd')}>×</button>
-              </>
-            )}
+          <div className="settings-material-row">
+            <div className="settings-material-slot">
+              <button type="button" className="btn" onClick={() => onPickKb('resume')}>
+                {t.uiLang === 'zh' ? INTERVIEW_UPLOAD_LABELS.resume : 'Upload resume'}
+              </button>
+              {resumeName && (
+                <>
+                  <span className="settings-hint">{resumeName} · {resumeChars ?? 0} chars</span>
+                  <button type="button" className="btn" onClick={() => onClearKb('resume')}>×</button>
+                </>
+              )}
+            </div>
+            <div className="settings-material-slot">
+              <button type="button" className="btn" onClick={() => onPickKb('jd')}>
+                {t.uiLang === 'zh' ? INTERVIEW_UPLOAD_LABELS.jd : 'Upload JD'}
+              </button>
+              {jdName && (
+                <>
+                  <span className="settings-hint">{jdName} · {jdChars ?? 0} chars</span>
+                  <button type="button" className="btn" onClick={() => onClearKb('jd')}>×</button>
+                </>
+              )}
+            </div>
           </div>
           {notice && <div className="settings-error">{notice}</div>}
         </>

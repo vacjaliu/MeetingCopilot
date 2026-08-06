@@ -11,7 +11,12 @@ import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync } from '
 import { dirname } from 'path';
 import type { AudioInputConfig, PublicSettings, SettingsFile, SettingsPatch, UiLang } from '../shared/protocol';
 import { captureKindForPlatform, defaultHotkeysForPlatform } from '../shared/platform';
-import { inferSceneMode, INTERVIEW_SYSTEM_PROMPT } from '../shared/promptPresets';
+import {
+  DEFAULT_CODEX_WORKING_DIRECTORY,
+  inferSceneMode,
+  MEETING_SYSTEM_PROMPT,
+} from '../shared/promptPresets';
+import { DEFAULT_RECORDING_HOOK_PROMPT } from '../shared/recordingHook';
 
 export interface SecretCipher {
   available(): boolean;
@@ -116,18 +121,18 @@ export function defaultSettings(platform: string = process.platform): SettingsFi
   return {
     version: 1,
     llm: {
-      provider: 'api',
+      provider: 'codex',
       baseUrl: 'https://api.deepseek.com/v1',
       // 'deepseek-chat' = v4-flash in NON-thinking mode (first token ~0.4 s).
       // Plain 'deepseek-v4-flash' streams a long reasoning_content chain first
       // — too slow for a live copilot (measured 2026-07-09).
       model: 'deepseek-chat',
       answerLang: 'chinese',
-      systemPrompt: INTERVIEW_SYSTEM_PROMPT,
-      scene: 'interview',
-      codex: { cwd: '', reuseThread: true },
+      systemPrompt: MEETING_SYSTEM_PROMPT,
+      scene: 'meeting',
+      codex: { cwd: DEFAULT_CODEX_WORKING_DIRECTORY, reuseThread: true },
     },
-    vision: { provider: 'api' },
+    vision: { provider: 'codex' },
     asr: {
       language: 'auto',
       // default = local Fun-ASR-Nano via the auto-spawned sidecar: free,
@@ -153,7 +158,7 @@ export function defaultSettings(platform: string = process.platform): SettingsFi
     recording: {
       enabled: true,
       directory: '',
-      codexHook: { enabled: false, prompt: '' },
+      codexHook: { enabled: true, prompt: DEFAULT_RECORDING_HOOK_PROMPT },
     },
   };
 }
@@ -284,20 +289,20 @@ export class SettingsStore {
     return {
       version: 1,
       llm: {
-        provider: d.llm.provider ?? 'api',
+        provider: d.llm.provider ?? 'codex',
         baseUrl: d.llm.baseUrl,
         model: d.llm.model,
         answerLang: d.llm.answerLang,
-        systemPrompt: d.llm.systemPrompt?.trim() || INTERVIEW_SYSTEM_PROMPT,
+        systemPrompt: d.llm.systemPrompt?.trim() || MEETING_SYSTEM_PROMPT,
         scene: d.llm.scene ?? inferSceneMode(d.llm.systemPrompt),
         apiKeySet: !!d.llm.apiKeyEnc,
         codex: {
-          cwd: d.llm.codex?.cwd ?? '',
+          cwd: d.llm.codex?.cwd ?? DEFAULT_CODEX_WORKING_DIRECTORY,
           reuseThread: d.llm.codex?.reuseThread ?? true,
         },
       },
       vision: {
-        provider: d.vision.provider ?? 'api',
+        provider: d.vision.provider ?? 'codex',
         baseUrl: d.vision.baseUrl,
         model: d.vision.model,
         proxyUrl: d.vision.proxyUrl,
@@ -325,7 +330,7 @@ export class SettingsStore {
       audio: { inputs: sanitizeAudioInputs(d.audio.inputs ?? defaultAudioInputs()) },
       recording: {
         ...d.recording,
-        codexHook: { enabled: false, prompt: '', ...d.recording.codexHook },
+        codexHook: { enabled: true, prompt: DEFAULT_RECORDING_HOOK_PROMPT, ...d.recording.codexHook },
         defaultDirectory: '',
       },
     };

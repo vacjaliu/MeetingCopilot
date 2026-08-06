@@ -24,6 +24,12 @@ import { selectInterviewMaterials } from '../shared/sceneContext';
 import { recordingPrimaryLabel } from '../shared/recordingPresentation';
 import { deriveConversationTitle } from '../shared/sessionPresentation';
 import { answerFontSize } from '../shared/typography';
+import {
+  answerEventIsTerminal,
+  applyAnswerEvent,
+  sessionPersistDelay,
+  sessionsSnapshot,
+} from '../shared/answerStream';
 import { LoopbackCapture } from './audio/loopbackCapture';
 import { MicCapture, listMics } from './audio/micCapture';
 import { TranscriptPanel } from './components/TranscriptPanel';
@@ -84,6 +90,7 @@ export function App() {
   const [sessions, setSessions] = useState<StoredSession[]>([]);
   const [currentId, setCurrentId] = useState<string>('');
   const [kbNotice, setKbNotice] = useState<string | null>(null);
+  const [persistFlushToken, setPersistFlushToken] = useState(0);
 
   const inputCapturesRef = useRef(new Map<string, LoopbackCapture | MicCapture>());
   const settingsRef = useRef<PublicSettings | null>(null);
@@ -95,6 +102,7 @@ export function App() {
   const loaded = useRef(false);
   const captureStateRef = useRef(captureState);
   const activeRecordingRef = useRef<RecordingInfo | null>(null);
+  const forcePersistUntilRef = useRef(0);
 
   // UI language: settings-driven; ref mirror so stable callbacks stay fresh
   const t = getDict(settings?.ui.lang);
@@ -379,17 +387,11 @@ export function App() {
         if (sid) patchSession(sid, (s) => ({ ...s, codexThreadId: ev.threadId }));
         return;
       }
-      setSessions((list) =>
-        list.map((s) => ({
-          ...s,
-          turns: s.turns.map((t) => {
-            if (t.id !== ev.requestId) return t;
-            if (ev.kind === 'delta') return { ...t, text: t.text + ev.text };
-            if (ev.kind === 'done') return { ...t, text: ev.text || t.text, status: 'done' };
-            return { ...t, status: 'error', error: ev.message };
-          }),
-        })),
-      );
+      setSessions((list) => applyAnswerEvent(list, ev));
+      if (answerEventIsTerminal(ev)) {
+        forcePersistUntilRef.current = Date.now() + 50;
+        setPersistFlushToken((token) => token + 1);
+      }
       // fold finished ANSWER turns into the session memo (async, off-path);
       // translate/vision turns are not interview Q&A
       if (ev.kind === 'done') {
@@ -399,7 +401,7 @@ export function App() {
           enqueueMemoUpdate(s.id, t.label, ev.text || t.text);
         }
         requestSessionRef.current.delete(ev.requestId);
-      } else if (ev.kind === 'error') {
+      } else if (ev.kind === 'error' || ev.kind === 'cancelled') {
         requestSessionRef.current.delete(ev.requestId);
       }
     });
@@ -435,9 +437,11 @@ export function App() {
   // ---- persist sessions (debounced) ----
   useEffect(() => {
     if (!loaded.current) return;
-    const t = setTimeout(() => window.mc.saveSessions({ sessions, currentId }), 400);
+    const delay = sessionPersistDelay(forcePersistUntilRef.current);
+    const snapshot = sessionsSnapshot(sessions, currentId);
+    const t = setTimeout(() => window.mc.saveSessions(snapshot), delay);
     return () => clearTimeout(t);
-  }, [sessions, currentId]);
+  }, [sessions, currentId, persistFlushToken]);
 
   // ---- apply UI theme + answer font scale to the document root ----
   useEffect(() => {
@@ -777,12 +781,12 @@ export function App() {
   const cancelTurn = useCallback(
     (id: string) => {
       window.mc.llmCancel(id);
-      patchSession(currentIdRef.current, (s) => ({
-        ...s,
-        turns: s.turns.map((t) => (t.id === id ? { ...t, status: 'done' } : t)),
-      }));
+      setSessions((list) => applyAnswerEvent(list, { requestId: id, kind: 'cancelled' }));
+      requestSessionRef.current.delete(id);
+      forcePersistUntilRef.current = Date.now() + 50;
+      setPersistFlushToken((token) => token + 1);
     },
-    [patchSession],
+    [],
   );
 
   const createSession = useCallback(() => {

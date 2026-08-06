@@ -4,6 +4,8 @@ import {
   sceneAllowsInterviewMaterials,
   selectInterviewMaterials,
 } from '../shared/sceneContext';
+import { readFileSync } from 'fs';
+import { resolve } from 'path';
 
 describe('scene context', () => {
   it('exposes the exact interview upload labels only for interview', () => {
@@ -22,5 +24,13 @@ describe('scene context', () => {
     });
     expect(stored).toEqual({ resume: 'resume bytes', jd: 'jd bytes', memo: 'keep memo' });
     expect(selectInterviewMaterials('interview', stored)).toEqual(stored);
+  });
+
+  it('keeps the two interview upload controls in one wrapping horizontal row', () => {
+    const component = readFileSync(resolve('src/components/SettingsPanel.tsx'), 'utf8');
+    const css = readFileSync(resolve('src/styles.css'), 'utf8');
+    expect(component).toContain('className="settings-material-row"');
+    expect(component.match(/onPickKb\('(resume|jd)'\)/g)).toEqual(["onPickKb('resume')", "onPickKb('jd')"]);
+    expect(css).toMatch(/\.settings-material-row\s*\{[^}]*display:\s*flex;[^}]*flex-wrap:\s*wrap;/s);
   });
 });

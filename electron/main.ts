@@ -27,7 +27,7 @@ import { KnowledgeStore } from './knowledge';
 import { SessionStore } from './sessions';
 import { DOC_EXTENSIONS, extractDocText } from './docparse';
 import { chatOnce, chatStream, type ChatResult } from './llm/adapter';
-import { visionChat } from './llm/vision';
+import { visionChatStream } from './llm/vision';
 import { CodexAppServerClient, serializeCodexMessages } from './codex/appServerClient';
 import { AppAudioCaptureHost } from './appAudioCaptureHost';
 import { RecordingArchiveManager } from './recording/archiveManager';
@@ -271,7 +271,7 @@ function bootstrap(): void {
       // E2E: exercise the FULL renderer->IPC->main->LLM->stream->renderer path.
       if (process.env.MC_E2E_LLM) {
         const q = process.env.MC_E2E_LLM;
-        const js = `(async()=>{const d=[];const done=new Promise(r=>{const off=window.mc.onLlmEvent(e=>{if(e.kind==='delta')d.push(e.text);else if(e.kind==='done'){off();r({ok:true,text:e.text||d.join('')});}else if(e.kind==='error'){off();r({ok:false,error:e.message});}});});window.mc.llmAsk({requestId:'e2e-llm',mode:'free',freeQuestion:${JSON.stringify(q)},recentTranscript:[]});return await done;})()`;
+        const js = `(async()=>{const d=[],at=[],started=performance.now();const done=new Promise(r=>{const off=window.mc.onLlmEvent(e=>{if(e.kind==='delta'){d.push(e.text);at.push(Math.round(performance.now()-started));}else if(e.kind==='done'){off();r({ok:true,text:e.text||d.join(''),deltas:d,deltaAtMs:at});}else if(e.kind==='cancelled'){off();r({ok:false,cancelled:true,deltas:d,deltaAtMs:at});}else if(e.kind==='error'){off();r({ok:false,error:e.message,deltas:d,deltaAtMs:at});}});});window.mc.llmAsk({requestId:'e2e-llm',mode:'free',freeQuestion:${JSON.stringify(q)},recentTranscript:[]});return await done;})()`;
         void win?.webContents
           .executeJavaScript(js, true)
           .then((r) => console.log('[e2e-llm]', JSON.stringify(r)))
@@ -720,6 +720,7 @@ function bootstrap(): void {
 
     // ---- LLM (R4): streaming answers; key stays in the main process ----
     const llmControllers = new Map<string, { abort(): void }>();
+    const cancelledLlmRequests = new Set<string>();
     const codexSessionThreads = new Map<string, string>();
     const codexSessionQueues = new Map<string, Promise<void>>();
 
@@ -762,8 +763,12 @@ function bootstrap(): void {
         });
       }
       void answer
-        .then((result) => sendEv({ requestId: payload.requestId, kind: 'done', text: result.text }))
+        .then((result) => {
+          if (cancelledLlmRequests.delete(payload.requestId)) return;
+          sendEv({ requestId: payload.requestId, kind: 'done', text: result.text });
+        })
         .catch((error: Error) => {
+          if (cancelledLlmRequests.delete(payload.requestId)) return;
           console.error('[codex] request failed:', error.message);
           sendEv({
             requestId: payload.requestId,
@@ -771,7 +776,10 @@ function bootstrap(): void {
             message: error.message || T().codexUnavailable,
           });
         })
-        .finally(() => llmControllers.delete(payload.requestId));
+        .finally(() => {
+          llmControllers.delete(payload.requestId);
+          cancelledLlmRequests.delete(payload.requestId);
+        });
     }
 
     ipcMain.handle(
@@ -899,7 +907,7 @@ function bootstrap(): void {
       const ac = new AbortController();
       llmControllers.set(payload.requestId, ac);
       const work = useVisionApi
-        ? visionChat(
+        ? visionChatStream(
             {
               baseUrl: settings.data.vision.baseUrl!,
               model: settings.data.vision.model!,
@@ -907,11 +915,9 @@ function bootstrap(): void {
               proxyUrl: settings.data.vision.proxyUrl,
             },
             messages,
+            { onDelta: (text) => sendEv({ requestId: payload.requestId, kind: 'delta', text }) },
             ac.signal,
-          ).then((text) => {
-            sendEv({ requestId: payload.requestId, kind: 'delta', text });
-            return { text };
-          })
+          )
         : chatStream(
             { baseUrl: settings.data.llm.baseUrl, model: settings.data.llm.model, apiKey: apiKey! },
             messages,
@@ -935,11 +941,17 @@ function bootstrap(): void {
           console.error('[llm] request failed:', e.message);
           sendEv({ requestId: payload.requestId, kind: 'error', message: e.message });
         })
-        .finally(() => llmControllers.delete(payload.requestId));
+        .finally(() => {
+          llmControllers.delete(payload.requestId);
+          cancelledLlmRequests.delete(payload.requestId);
+        });
     });
     ipcMain.on(IPC.llmCancel, (_e, requestId: string) => {
+      if (!llmControllers.has(requestId)) return;
+      cancelledLlmRequests.add(requestId);
       llmControllers.get(requestId)?.abort();
       llmControllers.delete(requestId);
+      win?.webContents.send(IPC.llmEvent, { requestId, kind: 'cancelled' } satisfies LlmEvent);
     });
 
     // P1-5: fold a finished Q&A into the rolling interview memo. Async and
@@ -1022,27 +1034,30 @@ function bootstrap(): void {
       llmControllers.set(payload.requestId, ac);
       imgP
         .then((dataUrl) =>
-          visionChat(
+          visionChatStream(
             { baseUrl: vision.baseUrl!, model: vision.model!, apiKey: apiKey!, proxyUrl: vision.proxyUrl },
-          buildVisionMessages(
-            payload.question,
-            dataUrl,
-            payload.background || (sceneAllowsInterviewMaterials(settings.data.llm.scene) ? knowledge.text : ''),
-            settings.data.llm.systemPrompt,
-          ),
+            buildVisionMessages(
+              payload.question,
+              dataUrl,
+              payload.background || (sceneAllowsInterviewMaterials(settings.data.llm.scene) ? knowledge.text : ''),
+              settings.data.llm.systemPrompt,
+            ),
+            { onDelta: (text) => sendEv({ requestId: payload.requestId, kind: 'delta', text }) },
             ac.signal,
           ),
         )
-        .then((text) => {
-          sendEv({ requestId: payload.requestId, kind: 'delta', text });
-          sendEv({ requestId: payload.requestId, kind: 'done', text });
+        .then((result) => {
+          sendEv({ requestId: payload.requestId, kind: 'done', text: result.text });
         })
         .catch((e: Error) => {
           if (ac.signal.aborted) return;
           console.error('[vision] request failed:', e.message);
           sendEv({ requestId: payload.requestId, kind: 'error', message: e.message });
         })
-        .finally(() => llmControllers.delete(payload.requestId));
+        .finally(() => {
+          llmControllers.delete(payload.requestId);
+          cancelledLlmRequests.delete(payload.requestId);
+        });
     });
 
     // ---- ASR: warm the worker at launch (PLAN §6.3) ----
