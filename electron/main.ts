@@ -13,8 +13,8 @@ import {
   screen,
   session,
 } from 'electron';
-import { readFileSync } from 'fs';
-import { join } from 'path';
+import { readFileSync, statSync } from 'fs';
+import { basename, isAbsolute, join } from 'path';
 import {
   captureKindForPlatform,
   whisperExecutionProvidersForPlatform,
@@ -25,9 +25,9 @@ import { SettingsStore, plainCipher, type SecretCipher } from './settings';
 import { KnowledgeStore } from './knowledge';
 import { SessionStore } from './sessions';
 import { DOC_EXTENSIONS, extractDocText } from './docparse';
-import { basename } from 'path';
 import { chatOnce, chatStream, type ChatResult } from './llm/adapter';
 import { visionChat } from './llm/vision';
+import { CodexAppServerClient, serializeCodexMessages } from './codex/appServerClient';
 import {
   buildAnswerMessages,
   buildMemoUpdateMessages,
@@ -44,6 +44,7 @@ import {
   type LlmAskPayload,
   type LlmEvent,
   type SettingsPatch,
+  type VisionAskPayload,
 } from '../shared/protocol';
 import { mainStrings } from './uiStrings';
 
@@ -92,6 +93,7 @@ function bootstrap(): void {
   let osLang: UiLang = 'zh';
   const asr = new AsrHost();
   const sidecar = new FunasrSidecar();
+  const codex = new CodexAppServerClient();
 
   /** main-process strings in the current UI language */
   const T = () => mainStrings(settings.data.ui.lang, osLang);
@@ -135,6 +137,20 @@ function bootstrap(): void {
       language: a.language,
       cloud,
     };
+  }
+
+  /** Only restart ASR when its effective engine configuration changed. The
+   * settings dialog submits a complete form, so checking patch field presence
+   * alone would restart (and briefly break) transcription after saving a
+   * purely visual setting such as opacity. */
+  function asrRuntimeFingerprint(): string {
+    const a = settings.data.asr;
+    return JSON.stringify({
+      backend: a.backend,
+      cloud: { ...a.cloud, apiKey: settings.getCloudAsrApiKey() ?? '' },
+      realtime: { ...a.realtime, apiKey: settings.getRealtimeAsrApiKey() ?? '' },
+      localRealtime: a.localRealtime,
+    });
   }
 
   /** start the ASR worker; a local ws:// realtime backend auto-spawns the
@@ -243,7 +259,13 @@ function bootstrap(): void {
       }
       if (process.env.MC_E2E_SHOT) {
         const q = process.env.MC_E2E_SHOT;
-        const js = `(async()=>{const d=[];const done=new Promise(r=>{const off=window.mc.onLlmEvent(e=>{if(e.kind==='delta')d.push(e.text);else if(e.kind==='done'){off();r({ok:true,text:e.text||d.join('')});}else if(e.kind==='error'){off();r({ok:false,error:e.message});}});});window.mc.shotAsk({requestId:'e2e-shot',question:${JSON.stringify(q)}});return await done;})()`;
+        const imagePath = process.env.MC_E2E_SHOT_IMAGE;
+        let imageDataUrl: string | undefined;
+        if (imagePath) {
+          const mime = /\.jpe?g$/i.test(imagePath) ? 'image/jpeg' : 'image/png';
+          imageDataUrl = `data:${mime};base64,${readFileSync(imagePath).toString('base64')}`;
+        }
+        const js = `(async()=>{const d=[];const done=new Promise(r=>{const off=window.mc.onLlmEvent(e=>{if(e.kind==='delta')d.push(e.text);else if(e.kind==='done'){off();r({ok:true,text:e.text||d.join('')});}else if(e.kind==='error'){off();r({ok:false,error:e.message});}});});window.mc.shotAsk({requestId:'e2e-shot',question:${JSON.stringify(q)},imageDataUrl:${JSON.stringify(imageDataUrl)}});return await done;})()`;
         void win?.webContents
           .executeJavaScript(js, true)
           .then((r) => console.log('[e2e-shot]', JSON.stringify(r)))
@@ -307,6 +329,7 @@ function bootstrap(): void {
     }
 
     async function doPrewarm(prefix: string, reason: string): Promise<void> {
+      if ((settings.data.llm.provider ?? 'api') === 'codex') return;
       const apiKey = settings.getLlmApiKey();
       if (!apiKey || settings.data.llm.answerWithVision) return; // vision path ≠ DeepSeek
       lastPrefix = prefix;
@@ -366,6 +389,20 @@ function bootstrap(): void {
     // cloud engines can't race the subscription (stuck "模型加载中" bug)
     ipcMain.handle(IPC.asrReplay, () => ({ ready: asr.lastReady, status: asr.lastStatus }));
     ipcMain.handle(IPC.settingsSet, (_e, patch: SettingsPatch) => {
+      const provider = patch.llm?.provider ?? settings.data.llm.provider ?? 'api';
+      const visionProvider = patch.vision?.provider ?? settings.data.vision.provider ?? 'api';
+      const codexCwd = patch.llm?.codex?.cwd ?? settings.data.llm.codex?.cwd ?? '';
+      if (provider === 'codex' || visionProvider === 'codex') {
+        if (!isAbsolute(codexCwd)) throw new Error(T().codexCwdAbsolute);
+        try {
+          if (!statSync(codexCwd).isDirectory()) throw new Error(T().codexCwdDirectory);
+        } catch (e) {
+          if ((e as Error).message === T().codexCwdDirectory) throw e;
+          throw new Error(T().codexCwdMissing);
+        }
+      }
+      const previousAsrRuntime = asrRuntimeFingerprint();
+      const previousAsrLanguage = settings.data.asr.language;
       settings.applyPatch(patch);
       if (patch.ui?.hotkeyToggle !== undefined || patch.ui?.hotkeyShot !== undefined) {
         registerHotkeys();
@@ -375,18 +412,20 @@ function bootstrap(): void {
       }
       // backend/cloud change => rebuild the ASR worker with the new engine.
       // language alone can hot-update without a restart.
-      if (
-        patch.asr &&
-        (patch.asr.backend !== undefined ||
-          patch.asr.cloud !== undefined ||
-          patch.asr.realtime !== undefined ||
-          patch.asr.localRealtime !== undefined)
-      ) {
+      if (patch.asr && previousAsrRuntime !== asrRuntimeFingerprint()) {
         void asr.stop().then(() => startAsr());
-      } else if (patch.asr?.language) {
+      } else if (patch.asr?.language && previousAsrLanguage !== settings.data.asr.language) {
         asr.setLanguage(patch.asr.language);
       }
       return publicSettings();
+    });
+    ipcMain.handle(IPC.codexPickCwd, async () => {
+      const r = await dialog.showOpenDialog({
+        title: T().codexPickCwdTitle,
+        defaultPath: settings.data.llm.codex?.cwd || app.getPath('home'),
+        properties: ['openDirectory', 'createDirectory'],
+      });
+      return r.canceled ? null : r.filePaths[0] ?? null;
     });
     ipcMain.handle(IPC.knowledgeImport, async () => {
       const r = await dialog.showOpenDialog({
@@ -517,17 +556,73 @@ function bootstrap(): void {
     ipcMain.on(IPC.appQuit, () => app.quit());
 
     // ---- LLM (R4): streaming answers; key stays in the main process ----
-    const llmControllers = new Map<string, AbortController>();
+    const llmControllers = new Map<string, { abort(): void }>();
+    const codexSessionThreads = new Map<string, string>();
+    const codexSessionQueues = new Map<string, Promise<void>>();
+
+    function runCodexAnswer(
+      payload: Pick<VisionAskPayload, 'requestId' | 'sessionId' | 'sessionName' | 'codexThreadId'>,
+      prompt: string,
+      sendEv: (event: LlmEvent) => void,
+      imageUrls?: string[],
+    ): void {
+      const reuseThread = settings.data.llm.codex?.reuseThread ?? true;
+      const sessionKey = payload.sessionId || payload.requestId;
+      if (reuseThread && payload.codexThreadId) {
+        codexSessionThreads.set(sessionKey, payload.codexThreadId);
+      }
+      llmControllers.set(payload.requestId, { abort: () => void codex.cancel(payload.requestId) });
+      const previous = reuseThread
+        ? codexSessionQueues.get(sessionKey) ?? Promise.resolve()
+        : Promise.resolve();
+      const answer = previous.catch(() => undefined).then(() =>
+        codex.answer({
+          requestId: payload.requestId,
+          cwd: settings.data.llm.codex?.cwd ?? '',
+          prompt,
+          imageUrls,
+          threadId: reuseThread ? codexSessionThreads.get(sessionKey) : undefined,
+          threadName: `MeetingCopilot · ${payload.sessionName?.trim() || 'Session'}`,
+          onThread: (threadId) => {
+            if (!reuseThread) return;
+            codexSessionThreads.set(sessionKey, threadId);
+            sendEv({ requestId: payload.requestId, kind: 'thread', threadId });
+          },
+          onDelta: (text) => sendEv({ requestId: payload.requestId, kind: 'delta', text }),
+        }),
+      );
+      const tail = answer.then(() => undefined, () => undefined);
+      if (reuseThread) {
+        codexSessionQueues.set(sessionKey, tail);
+        void tail.finally(() => {
+          if (codexSessionQueues.get(sessionKey) === tail) codexSessionQueues.delete(sessionKey);
+        });
+      }
+      void answer
+        .then((result) => sendEv({ requestId: payload.requestId, kind: 'done', text: result.text }))
+        .catch((error: Error) => {
+          console.error('[codex] request failed:', error.message);
+          sendEv({
+            requestId: payload.requestId,
+            kind: 'error',
+            message: error.message || T().codexUnavailable,
+          });
+        })
+        .finally(() => llmControllers.delete(payload.requestId));
+    }
+
     ipcMain.on(IPC.llmAsk, (_e, payload: LlmAskPayload) => {
       const sendEv = (ev: LlmEvent) => win?.webContents.send(IPC.llmEvent, ev);
-      const apiKey = settings.getLlmApiKey();
-      if (!apiKey) {
-        sendEv({ requestId: payload.requestId, kind: 'error', message: T().noApiKey });
-        return;
-      }
-      const ac = new AbortController();
-      llmControllers.set(payload.requestId, ac);
       const isTranslate = payload.mode === 'translate';
+      const visionMode = !!settings.data.llm.answerWithVision && !isTranslate;
+      const visionProvider = settings.data.vision.provider ?? 'api';
+      const useVisionApi = visionMode && visionProvider === 'api';
+      // Translation stays on the configured text API. In multimodal mode the
+      // vision provider is authoritative and can independently select Codex.
+      const useCodex =
+        !isTranslate &&
+        (visionMode ? visionProvider === 'codex' : (settings.data.llm.provider ?? 'api') === 'codex');
+      const reuseCodexThread = settings.data.llm.codex?.reuseThread ?? true;
       // session dual-slot material first; the global default KB only fills in
       // when the session has nothing (translate stays a clean pass-through)
       const hasMaterial = !!(payload.resume || payload.jd || payload.background);
@@ -537,29 +632,41 @@ function bootstrap(): void {
         freeQuestion: payload.freeQuestion,
         recentTranscript: payload.recentTranscript,
         answerLang: payload.answerLang ?? settings.data.llm.answerLang,
-        history: payload.history,
+        // A resumed Codex thread already owns its complete conversation. Keep
+        // renderer history only for new/non-reused threads and API requests.
+        history: useCodex && reuseCodexThread && payload.codexThreadId ? undefined : payload.history,
         resume: isTranslate ? undefined : payload.resume,
         jd: isTranslate ? undefined : payload.jd,
         memo: isTranslate ? undefined : payload.memo,
         background: isTranslate ? undefined : payload.background || (hasMaterial ? undefined : knowledge.text),
       });
 
-      // "answer with multimodal": route through the vision provider (proxy-aware,
-      // non-streaming). Otherwise stream from the text LLM (direct, fastest).
-      const useVision =
-        settings.data.llm.answerWithVision &&
-        payload.mode !== 'translate' &&
-        !!settings.data.vision.baseUrl &&
-        !!settings.data.vision.model &&
-        !!settings.getVisionApiKey();
-
       // a real answer request refreshes the provider-side prefix cache itself
-      if (!isTranslate && !useVision && payload.mode !== 'free') {
+      if (!useCodex && !isTranslate && !visionMode && payload.mode !== 'free') {
         lastPrefix = stablePrefixFor(payload.resume || payload.background, payload.jd);
         lastPrefixActivity = Date.now();
       }
 
-      const work = useVision
+      if (useCodex) {
+        runCodexAnswer(payload, serializeCodexMessages(messages), sendEv);
+        return;
+      }
+
+      const apiKey = settings.getLlmApiKey();
+      if (
+        useVisionApi &&
+        (!settings.data.vision.baseUrl || !settings.data.vision.model || !settings.getVisionApiKey())
+      ) {
+        sendEv({ requestId: payload.requestId, kind: 'error', message: T().noVision });
+        return;
+      }
+      if (!useVisionApi && !apiKey) {
+        sendEv({ requestId: payload.requestId, kind: 'error', message: T().noApiKey });
+        return;
+      }
+      const ac = new AbortController();
+      llmControllers.set(payload.requestId, ac);
+      const work = useVisionApi
         ? visionChat(
             {
               baseUrl: settings.data.vision.baseUrl!,
@@ -574,7 +681,7 @@ function bootstrap(): void {
             return { text };
           })
         : chatStream(
-            { baseUrl: settings.data.llm.baseUrl, model: settings.data.llm.model, apiKey },
+            { baseUrl: settings.data.llm.baseUrl, model: settings.data.llm.model, apiKey: apiKey! },
             messages,
             { onDelta: (text) => sendEv({ requestId: payload.requestId, kind: 'delta', text }) },
             ac.signal,
@@ -609,7 +716,10 @@ function bootstrap(): void {
       IPC.memoUpdate,
       async (_e, p: { memo: string; question: string; answer: string }): Promise<string> => {
         const apiKey = settings.getLlmApiKey();
-        if (!apiKey) return '';
+        const activeProvider = settings.data.llm.answerWithVision
+          ? settings.data.vision.provider ?? 'api'
+          : settings.data.llm.provider ?? 'api';
+        if (activeProvider === 'codex' || !apiKey) return '';
         try {
           const r = await chatOnce(
             { baseUrl: settings.data.llm.baseUrl, model: settings.data.llm.model, apiKey },
@@ -641,11 +751,12 @@ function bootstrap(): void {
     // the capture automatically (content protection). ----
     ipcMain.on(
       IPC.shotAsk,
-      (_e, payload: { requestId: string; question: string; background?: string; imageDataUrl?: string }) => {
+      (_e, payload: VisionAskPayload) => {
       const sendEv = (ev: LlmEvent) => win?.webContents.send(IPC.llmEvent, ev);
       const vision = settings.data.vision;
+      const useCodex = (vision.provider ?? 'api') === 'codex';
       const apiKey = settings.getVisionApiKey();
-      if (!vision.baseUrl || !vision.model || !apiKey) {
+      if (!useCodex && (!vision.baseUrl || !vision.model || !apiKey)) {
         sendEv({
           requestId: payload.requestId,
           kind: 'error',
@@ -653,18 +764,35 @@ function bootstrap(): void {
         });
         return;
       }
-      const ac = new AbortController();
-      llmControllers.set(payload.requestId, ac);
       // region mode provides a pre-cropped image; else capture the full screen
       const imgP = payload.imageDataUrl
         ? Promise.resolve(payload.imageDataUrl)
         : desktopCapturer
             .getSources({ types: ['screen'], thumbnailSize: { width: 1600, height: 900 } })
             .then((sources) => sources[0].thumbnail.toDataURL());
+      if (useCodex) {
+        void imgP
+          .then((dataUrl) => {
+            const messages = buildVisionMessages(
+              payload.question,
+              dataUrl,
+              payload.background || knowledge.text,
+            );
+            runCodexAnswer(payload, serializeCodexMessages(messages), sendEv, [dataUrl]);
+          })
+          .catch((error: Error) => {
+            console.error('[vision] capture failed:', error.message);
+            sendEv({ requestId: payload.requestId, kind: 'error', message: error.message });
+          });
+        return;
+      }
+
+      const ac = new AbortController();
+      llmControllers.set(payload.requestId, ac);
       imgP
         .then((dataUrl) =>
           visionChat(
-            { baseUrl: vision.baseUrl!, model: vision.model!, apiKey, proxyUrl: vision.proxyUrl },
+            { baseUrl: vision.baseUrl!, model: vision.model!, apiKey: apiKey!, proxyUrl: vision.proxyUrl },
             buildVisionMessages(payload.question, dataUrl, payload.background || knowledge.text),
             ac.signal,
           ),
@@ -713,6 +841,7 @@ function bootstrap(): void {
     globalShortcut.unregisterAll();
     void asr.stop();
     void sidecar.stop();
+    codex.stop();
   });
 
   app.on('window-all-closed', () => {

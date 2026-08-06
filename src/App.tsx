@@ -89,6 +89,7 @@ export function App() {
   const sessionsRef = useRef<StoredSession[]>([]);
   const currentIdRef = useRef<string>('');
   const answerLangRef = useRef<AnswerLang>('chinese');
+  const requestSessionRef = useRef(new Map<string, string>());
   const loaded = useRef(false);
 
   // UI language: settings-driven; ref mirror so stable callbacks stay fresh
@@ -187,7 +188,8 @@ export function App() {
       const sid = currentIdRef.current;
       if (!sid) return;
       const requestId = uid('req');
-      const segs = sessionsRef.current.find((x) => x.id === sid)?.segments ?? [];
+      const activeSession = sessionsRef.current.find((x) => x.id === sid);
+      const segs = activeSession?.segments ?? [];
       // continuous: resolve the actual question NOW — the other party's latest
       // line — so the turn label (and thus session history) carries the real
       // question instead of a constant '对方最新发言' (v1 history-label bug)
@@ -202,10 +204,17 @@ export function App() {
       }
       const label = question ?? (mode === 'continuous' ? tRef.current.app.latestRemark : '');
       appendTurn(sid, { id: requestId, kind: mode, label, text: '', status: 'streaming' });
+      requestSessionRef.current.set(requestId, sid);
       if (mode === 'segment' || mode === 'free') maybeTitle(sid, text);
       const material = mode === 'translate' ? {} : currentMaterial();
       const payload: LlmAskPayload = {
         requestId,
+        sessionId: sid,
+        sessionName:
+          activeSession?.titled || (mode !== 'segment' && mode !== 'free')
+            ? activeSession?.name
+            : deriveName(text ?? '', activeSession?.name ?? tRef.current.app.newSession),
+        codexThreadId: activeSession?.codexThreadId,
         mode,
         question: mode === 'free' ? undefined : question,
         freeQuestion: mode === 'free' ? text : undefined,
@@ -231,10 +240,20 @@ export function App() {
         text: '',
         status: 'streaming',
       });
+      requestSessionRef.current.set(requestId, sid);
       maybeTitle(sid, question || tRef.current.app.shotQuestion);
       const m = currentMaterial();
       const background = [m.resume, m.jd].filter(Boolean).join('\n\n') || undefined;
-      window.mc.shotAsk({ requestId, question, background, imageDataUrl });
+      const activeSession = sessionsRef.current.find((x) => x.id === sid);
+      window.mc.shotAsk({
+        requestId,
+        sessionId: sid,
+        sessionName: activeSession?.name,
+        codexThreadId: activeSession?.codexThreadId,
+        question,
+        background,
+        imageDataUrl,
+      });
     },
     [appendTurn, currentMaterial, maybeTitle],
   );
@@ -327,6 +346,11 @@ export function App() {
     });
 
     const offLlm = window.mc.onLlmEvent((ev) => {
+      if (ev.kind === 'thread') {
+        const sid = requestSessionRef.current.get(ev.requestId);
+        if (sid) patchSession(sid, (s) => ({ ...s, codexThreadId: ev.threadId }));
+        return;
+      }
       setSessions((list) =>
         list.map((s) => ({
           ...s,
@@ -346,6 +370,9 @@ export function App() {
         if (s && t && (t.kind === 'segment' || t.kind === 'continuous' || t.kind === 'free')) {
           enqueueMemoUpdate(s.id, t.label, ev.text || t.text);
         }
+        requestSessionRef.current.delete(ev.requestId);
+      } else if (ev.kind === 'error') {
+        requestSessionRef.current.delete(ev.requestId);
       }
     });
 
@@ -372,6 +399,7 @@ export function App() {
     const ui = settings?.ui;
     if (!ui) return;
     document.documentElement.dataset.fontScale = ui.fontScale ?? 'medium';
+    document.documentElement.style.setProperty('--window-bg-opacity', String(ui.opacity ?? 0.94));
     const apply = () => {
       const mode = ui.theme ?? 'dark';
       const dark =
@@ -633,9 +661,9 @@ export function App() {
 
   const visionReady =
     !!settings?.llm.answerWithVision &&
-    !!settings?.vision.baseUrl &&
-    !!settings?.vision.model &&
-    !!settings?.vision.apiKeySet;
+    (settings?.vision.provider === 'codex'
+      ? !!settings.llm.codex.cwd
+      : !!settings?.vision.baseUrl && !!settings?.vision.model && !!settings?.vision.apiKeySet);
 
   return (
     <I18nProvider lang={settings?.ui.lang}>

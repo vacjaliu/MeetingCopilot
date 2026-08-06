@@ -16,12 +16,16 @@ export type FontScale = 'small' | 'medium' | 'large';
 export type ThemeMode = 'dark' | 'light' | 'system';
 /** UI display language (independent of answerLang, which steers the LLM) */
 export type UiLang = 'zh' | 'en';
+/** model provider: existing OpenAI-compatible API vs the user's local Codex login */
+export type AnswerProvider = 'api' | 'codex';
 /** per-session material slots: resume vs job description */
 export type KbSlot = 'resume' | 'jd';
 
 export interface SettingsFile {
   version: 1;
   llm: {
+    /** explicit routing; older files default to 'api' */
+    provider?: AnswerProvider;
     baseUrl: string;
     model: string;
     /** reply language for AI answers (R: 模式选择); default chinese */
@@ -30,8 +34,16 @@ export interface SettingsFile {
     answerWithVision?: boolean;
     /** encrypted-at-rest (safeStorage, base64); never exposed raw to renderer */
     apiKeyEnc?: string;
+    codex?: {
+      /** absolute working directory passed to Codex app-server */
+      cwd?: string;
+      /** reuse one persistent Codex thread per MeetingCopilot session */
+      reuseThread?: boolean;
+    };
   };
   vision: {
+    /** explicit routing; older files default to 'api' */
+    provider?: AnswerProvider;
     baseUrl?: string;
     model?: string;
     apiKeyEnc?: string;
@@ -92,13 +104,15 @@ export interface SettingsFile {
 export interface PublicSettings {
   version: 1;
   llm: {
+    provider: AnswerProvider;
     baseUrl: string;
     model: string;
     answerLang: AnswerLang;
     answerWithVision: boolean;
     apiKeySet: boolean;
+    codex: { cwd: string; reuseThread: boolean };
   };
-  vision: { baseUrl?: string; model?: string; proxyUrl?: string; apiKeySet: boolean };
+  vision: { provider: AnswerProvider; baseUrl?: string; model?: string; proxyUrl?: string; apiKeySet: boolean };
   /** personal knowledge base (resume/notes) loaded from an .md file */
   knowledge: { chars: number };
   asr: {
@@ -124,13 +138,15 @@ export interface PublicSettings {
 /** Renderer -> main settings update. Plaintext apiKey in transit only. */
 export interface SettingsPatch {
   llm?: {
+    provider?: AnswerProvider;
     baseUrl?: string;
     model?: string;
     answerLang?: AnswerLang;
     answerWithVision?: boolean;
     apiKey?: string;
+    codex?: { cwd?: string; reuseThread?: boolean };
   };
-  vision?: { baseUrl?: string; model?: string; proxyUrl?: string; apiKey?: string };
+  vision?: { provider?: AnswerProvider; baseUrl?: string; model?: string; proxyUrl?: string; apiKey?: string };
   asr?: {
     language?: AsrLanguage;
     backend?: 'local' | 'cloud' | 'cloud-realtime' | 'local-realtime';
@@ -237,6 +253,8 @@ export interface StoredSession {
   jdText?: string;
   /** rolling interview memo (P1): ≤800-char structured summary, async-updated */
   memo?: string;
+  /** persistent app-server thread used when Codex answer reuse is enabled */
+  codexThreadId?: string;
 }
 
 export interface SessionsFile {
@@ -248,6 +266,10 @@ export interface SessionsFile {
 
 export interface LlmAskPayload {
   requestId: string;
+  /** MeetingCopilot session identity, used for Codex thread affinity */
+  sessionId?: string;
+  sessionName?: string;
+  codexThreadId?: string;
   mode: 'segment' | 'continuous' | 'free' | 'translate';
   /** the sentence to answer (segment) or text to translate (translate) */
   question?: string;
@@ -268,8 +290,19 @@ export interface LlmAskPayload {
   memo?: string;
 }
 
+export interface VisionAskPayload {
+  requestId: string;
+  sessionId?: string;
+  sessionName?: string;
+  codexThreadId?: string;
+  question: string;
+  background?: string;
+  imageDataUrl?: string;
+}
+
 export type LlmEvent =
   | { requestId: string; kind: 'delta'; text: string }
+  | { requestId: string; kind: 'thread'; threadId: string }
   | { requestId: string; kind: 'done'; text: string }
   | { requestId: string; kind: 'error'; message: string };
 
@@ -293,6 +326,8 @@ export const IPC = {
   settingsGet: 'settings:get',
   /** invoke: (SettingsPatch) => PublicSettings */
   settingsSet: 'settings:set',
+  /** invoke: () => string|null — choose a Codex working directory */
+  codexPickCwd: 'codex:pick-cwd',
   /** invoke: () => {chars:number} — import a .md into the GLOBAL default KB (opens dialog) */
   knowledgeImport: 'knowledge:import',
   /** invoke: () => {chars:number} — clear the global default KB */

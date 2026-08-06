@@ -1,5 +1,12 @@
 import { useState } from 'react';
-import type { AsrLanguage, FontScale, PublicSettings, ThemeMode, UiLang } from '../../shared/protocol';
+import type {
+  AnswerProvider,
+  AsrLanguage,
+  FontScale,
+  PublicSettings,
+  ThemeMode,
+  UiLang,
+} from '../../shared/protocol';
 import { useT } from '../i18n';
 
 /** provider presets: pick to auto-fill base URL + a sensible model.
@@ -68,6 +75,8 @@ const LOCAL_REALTIME_MODELS: { value: string; zh: string; en: string }[] = [
   },
 ];
 
+type SettingsTab = 'answer' | 'vision' | 'asr' | 'appearance' | 'hotkeys';
+
 /**
  * BYOK settings (R7): OpenAI-compatible providers for text / vision / cloud
  * ASR, plus transcription language and hotkey. API keys are write-only — we
@@ -83,12 +92,15 @@ export function SettingsPanel({
   onClose: () => void;
 }) {
   const t = useT();
+  const [activeTab, setActiveTab] = useState<SettingsTab>('answer');
+  const [answerProvider, setAnswerProvider] = useState<AnswerProvider>(settings.llm.provider ?? 'api');
   const [baseUrl, setBaseUrl] = useState(settings.llm.baseUrl);
   const [model, setModel] = useState(settings.llm.model);
   const [apiKey, setApiKey] = useState('');
   const [language, setLanguage] = useState<AsrLanguage>(settings.asr.language);
   const [hotkey, setHotkey] = useState(settings.ui.hotkeyToggle);
   const [visionBaseUrl, setVisionBaseUrl] = useState(settings.vision.baseUrl ?? '');
+  const [visionProvider, setVisionProvider] = useState<AnswerProvider>(settings.vision.provider ?? 'api');
   const [visionModel, setVisionModel] = useState(settings.vision.model ?? '');
   const [visionApiKey, setVisionApiKey] = useState('');
   const [visionProxy, setVisionProxy] = useState(settings.vision.proxyUrl ?? '');
@@ -106,21 +118,29 @@ export function SettingsPanel({
   const [fontScale, setFontScale] = useState<FontScale>(settings.ui.fontScale ?? 'medium');
   const [theme, setTheme] = useState<ThemeMode>(settings.ui.theme ?? 'dark');
   const [uiLang, setUiLang] = useState<UiLang>(settings.ui.lang);
+  const [opacity, setOpacity] = useState(settings.ui.opacity ?? 0.94);
+  const [codexCwd, setCodexCwd] = useState(settings.llm.codex.cwd ?? '');
+  const [codexReuseThread, setCodexReuseThread] = useState(settings.llm.codex.reuseThread ?? true);
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
 
   /** preset display name in the current UI language */
   const name = (p: { zh: string; en: string }) => (t.uiLang === 'zh' ? p.zh : p.en);
 
   const save = async () => {
     setSaving(true);
+    setSaveError('');
     try {
       const next = await window.mc.setSettings({
         llm: {
+          provider: answerProvider,
           baseUrl: baseUrl.trim(),
           model: model.trim(),
+          codex: { cwd: codexCwd.trim(), reuseThread: codexReuseThread },
           ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
         },
         vision: {
+          provider: visionProvider,
           baseUrl: visionBaseUrl.trim(),
           model: visionModel.trim(),
           proxyUrl: visionProxy.trim(),
@@ -141,9 +161,18 @@ export function SettingsPanel({
           },
           localRealtime: { model: rtLocalModel },
         },
-        ui: { hotkeyToggle: hotkey.trim(), hotkeyShot: hotkeyShot.trim(), fontScale, theme, lang: uiLang },
+        ui: {
+          hotkeyToggle: hotkey.trim(),
+          hotkeyShot: hotkeyShot.trim(),
+          opacity,
+          fontScale,
+          theme,
+          lang: uiLang,
+        },
       });
       onSaved(next);
+    } catch (e) {
+      setSaveError(e instanceof Error ? e.message : String(e));
     } finally {
       setSaving(false);
     }
@@ -151,9 +180,54 @@ export function SettingsPanel({
 
   const keyState = (set: boolean) => (set ? t.settings.keySet : t.settings.keyUnset);
 
+  const tabs: { id: SettingsTab; label: string }[] = [
+    { id: 'answer', label: t.settings.tabAnswer },
+    { id: 'vision', label: t.settings.tabVision },
+    { id: 'asr', label: t.settings.tabAsr },
+    { id: 'appearance', label: t.settings.tabAppearance },
+    { id: 'hotkeys', label: t.settings.tabHotkeys },
+  ];
+
   return (
     <div className="settings">
+      <nav className="settings-tabs" aria-label={t.settings.tabsLabel}>
+        {tabs.map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            className={activeTab === tab.id ? 'settings-tab is-active' : 'settings-tab'}
+            onClick={() => setActiveTab(tab.id)}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </nav>
+      <div className="settings-main">
+        <div className="settings-scroll">
+      {activeTab === 'answer' && (
+        <>
       <div className="settings-section">{t.settings.textSection}</div>
+      <div className="settings-row">
+        <label>{t.settings.answerProvider}</label>
+        <div className="settings-segmented">
+          <button
+            type="button"
+            className={answerProvider === 'api' ? 'is-active' : ''}
+            onClick={() => setAnswerProvider('api')}
+          >
+            {t.settings.providerApi}
+          </button>
+          <button
+            type="button"
+            className={answerProvider === 'codex' ? 'is-active' : ''}
+            onClick={() => setAnswerProvider('codex')}
+          >
+            {t.settings.providerCodex}
+          </button>
+        </div>
+      </div>
+      {answerProvider === 'api' && (
+        <>
       <div className="settings-row">
         <label>{t.settings.presetLabel}</label>
         <select
@@ -193,9 +267,99 @@ export function SettingsPanel({
           placeholder={settings.llm.apiKeySet ? t.settings.keyKeepPlaceholder : 'sk-...'}
         />
       </div>
+        </>
+      )}
+      {answerProvider === 'codex' && (
+        <>
+          <div className="settings-hint">{t.settings.codexHint}</div>
+          <div className="settings-row">
+            <label>{t.settings.codexCwd}</label>
+            <div className="settings-path-row">
+              <input
+                value={codexCwd}
+                onChange={(e) => setCodexCwd(e.target.value)}
+                spellCheck={false}
+                placeholder="/Users/me/project"
+              />
+              <button
+                type="button"
+                className="btn"
+                onClick={() => void window.mc.pickCodexCwd().then((path) => path && setCodexCwd(path))}
+              >
+                {t.settings.chooseFolder}
+              </button>
+            </div>
+          </div>
+          <label className="settings-check">
+            <input
+              type="checkbox"
+              checked={codexReuseThread}
+              onChange={(e) => setCodexReuseThread(e.target.checked)}
+            />
+            <span>{t.settings.codexReuse}</span>
+          </label>
+          <div className="settings-hint">{t.settings.codexVisibility}</div>
+        </>
+      )}
+        </>
+      )}
 
+      {activeTab === 'vision' && (
+        <>
       <div className="settings-section">{t.settings.visionSection}</div>
       <div className="settings-hint">{t.settings.visionHint}</div>
+      <div className="settings-row">
+        <label>{t.settings.visionProvider}</label>
+        <div className="settings-segmented">
+          <button
+            type="button"
+            className={visionProvider === 'api' ? 'is-active' : ''}
+            onClick={() => setVisionProvider('api')}
+          >
+            {t.settings.providerApi}
+          </button>
+          <button
+            type="button"
+            className={visionProvider === 'codex' ? 'is-active' : ''}
+            onClick={() => setVisionProvider('codex')}
+          >
+            {t.settings.providerCodex}
+          </button>
+        </div>
+      </div>
+      {visionProvider === 'codex' ? (
+        <>
+          <div className="settings-hint">{t.settings.visionCodexHint}</div>
+          <div className="settings-row">
+            <label>{t.settings.codexCwd}</label>
+            <div className="settings-path-row">
+              <input
+                value={codexCwd}
+                onChange={(e) => setCodexCwd(e.target.value)}
+                spellCheck={false}
+                placeholder="/Users/me/project"
+              />
+              <button
+                type="button"
+                className="btn"
+                onClick={() => void window.mc.pickCodexCwd().then((path) => path && setCodexCwd(path))}
+              >
+                {t.settings.chooseFolder}
+              </button>
+            </div>
+          </div>
+          <label className="settings-check">
+            <input
+              type="checkbox"
+              checked={codexReuseThread}
+              onChange={(e) => setCodexReuseThread(e.target.checked)}
+            />
+            <span>{t.settings.codexReuse}</span>
+          </label>
+          <div className="settings-hint">{t.settings.codexVisibility}</div>
+        </>
+      ) : (
+        <>
       <div className="settings-row">
         <label>{t.settings.visionPreset}</label>
         <select
@@ -250,7 +414,13 @@ export function SettingsPanel({
           placeholder={t.settings.visionProxyPlaceholder}
         />
       </div>
+        </>
+      )}
+        </>
+      )}
 
+      {activeTab === 'asr' && (
+        <>
       <div className="settings-section">{t.settings.asrSection}</div>
       {window.mc.platform === 'darwin' && (
         <div className="settings-hint">{t.settings.macAudioHint}</div>
@@ -379,7 +549,11 @@ export function SettingsPanel({
           <option value="english">{t.settings.asrLangEn}</option>
         </select>
       </div>
+        </>
+      )}
 
+      {activeTab === 'appearance' && (
+        <>
       <div className="settings-section">{t.settings.appearanceSection}</div>
       <div className="settings-row">
         <label>{t.settings.uiLang}</label>
@@ -404,7 +578,24 @@ export function SettingsPanel({
           <option value="large">{t.settings.fontLarge}</option>
         </select>
       </div>
+      <div className="settings-row">
+        <label>{t.settings.opacityLabel} · {Math.round(opacity * 100)}%</label>
+        <input
+          className="settings-range"
+          type="range"
+          min="35"
+          max="100"
+          step="1"
+          value={Math.round(opacity * 100)}
+          onChange={(e) => setOpacity(Number(e.target.value) / 100)}
+        />
+        <div className="settings-hint">{t.settings.opacityHint}</div>
+      </div>
+        </>
+      )}
 
+      {activeTab === 'hotkeys' && (
+        <>
       <div className="settings-section">{t.settings.otherSection}</div>
       <div className="settings-hint">{t.settings.otherHint}</div>
       <div className="settings-row">
@@ -415,13 +606,18 @@ export function SettingsPanel({
         <label>{t.settings.hotkeyShot}</label>
         <input value={hotkeyShot} onChange={(e) => setHotkeyShot(e.target.value)} spellCheck={false} />
       </div>
+        </>
+      )}
+        </div>
       <div className="settings-actions">
+        {saveError && <div className="settings-error">{saveError}</div>}
         <button className="btn btn-primary" onClick={() => void save()} disabled={saving}>
           {saving ? t.settings.saving : t.settings.save}
         </button>
         <button className="btn" onClick={onClose}>
           {t.settings.cancel}
         </button>
+      </div>
       </div>
     </div>
   );

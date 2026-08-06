@@ -8,12 +8,14 @@ import {
   type PublicSettings,
   type SessionsFile,
   type SettingsPatch,
+  type VisionAskPayload,
 } from '../shared/protocol';
 
 export interface McApi {
   readonly platform: NodeJS.Platform;
   getSettings(): Promise<PublicSettings>;
   setSettings(patch: SettingsPatch): Promise<PublicSettings>;
+  pickCodexCwd(): Promise<string | null>;
   importKnowledge(): Promise<{ chars: number }>;
   clearKnowledge(): Promise<{ chars: number }>;
   /** pick a resume/JD document for the current session (.md/.txt/.docx/.pdf) */
@@ -29,12 +31,7 @@ export interface McApi {
   /** pull the last ready/status events (call AFTER onAsrEvent subscription) */
   asrReplay(): Promise<{ ready: AsrEvent | null; status: AsrEvent | null }>;
   llmAsk(payload: LlmAskPayload): void;
-  shotAsk(payload: {
-    requestId: string;
-    question: string;
-    background?: string;
-    imageDataUrl?: string;
-  }): void;
+  shotAsk(payload: VisionAskPayload): void;
   /** capture full screen, drag a stealth region overlay; returns cropped dataURL or null */
   pickRegion(): Promise<string | null>;
   /** overlay-only: fetch the captured background image */
@@ -59,6 +56,7 @@ const api: McApi = {
   platform: process.platform,
   getSettings: () => ipcRenderer.invoke(IPC.settingsGet),
   setSettings: (patch) => ipcRenderer.invoke(IPC.settingsSet, patch),
+  pickCodexCwd: () => ipcRenderer.invoke(IPC.codexPickCwd),
   importKnowledge: () => ipcRenderer.invoke(IPC.knowledgeImport),
   clearKnowledge: () => ipcRenderer.invoke(IPC.knowledgeClear),
   pickKnowledge: (slot) => ipcRenderer.invoke(IPC.knowledgePick, slot),

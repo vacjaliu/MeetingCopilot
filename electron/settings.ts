@@ -33,6 +33,7 @@ export function defaultSettings(platform: string = process.platform): SettingsFi
   return {
     version: 1,
     llm: {
+      provider: 'api',
       baseUrl: 'https://api.deepseek.com/v1',
       // 'deepseek-chat' = v4-flash in NON-thinking mode (first token ~0.4 s).
       // Plain 'deepseek-v4-flash' streams a long reasoning_content chain first
@@ -40,8 +41,9 @@ export function defaultSettings(platform: string = process.platform): SettingsFi
       model: 'deepseek-chat',
       answerLang: 'chinese',
       answerWithVision: false,
+      codex: { cwd: '', reuseThread: true },
     },
-    vision: {},
+    vision: { provider: 'api' },
     asr: {
       language: 'auto',
       // default = local Fun-ASR-Nano via the auto-spawned sidecar: free,
@@ -86,7 +88,11 @@ export class SettingsStore {
       // per-section merge keeps forward/backward compatibility
       return {
         version: 1,
-        llm: { ...defaults.llm, ...raw.llm },
+        llm: {
+          ...defaults.llm,
+          ...raw.llm,
+          codex: { ...defaults.llm.codex, ...raw.llm?.codex },
+        },
         vision: { ...defaults.vision, ...raw.vision },
         asr: {
           ...defaults.asr,
@@ -114,8 +120,11 @@ export class SettingsStore {
 
   applyPatch(patch: SettingsPatch): void {
     if (patch.llm) {
-      const { apiKey, ...rest } = patch.llm;
+      const { apiKey, codex, ...rest } = patch.llm;
       Object.assign(this.data.llm, stripUndefined(rest));
+      if (codex) {
+        this.data.llm.codex = { ...this.data.llm.codex, ...stripUndefined(codex) };
+      }
       if (apiKey !== undefined) {
         this.data.llm.apiKeyEnc = apiKey === '' ? undefined : this.cipher.encrypt(apiKey);
       }
@@ -151,7 +160,11 @@ export class SettingsStore {
         }
       }
     }
-    if (patch.ui) Object.assign(this.data.ui, stripUndefined(patch.ui));
+    if (patch.ui) {
+      const ui = stripUndefined(patch.ui);
+      if (ui.opacity !== undefined) ui.opacity = clampOpacity(ui.opacity);
+      Object.assign(this.data.ui, ui);
+    }
     if (patch.audio) Object.assign(this.data.audio, stripUndefined(patch.audio));
     this.save();
   }
@@ -161,13 +174,19 @@ export class SettingsStore {
     return {
       version: 1,
       llm: {
+        provider: d.llm.provider ?? 'api',
         baseUrl: d.llm.baseUrl,
         model: d.llm.model,
         answerLang: d.llm.answerLang,
         answerWithVision: !!d.llm.answerWithVision,
         apiKeySet: !!d.llm.apiKeyEnc,
+        codex: {
+          cwd: d.llm.codex?.cwd ?? '',
+          reuseThread: d.llm.codex?.reuseThread ?? true,
+        },
       },
       vision: {
+        provider: d.vision.provider ?? 'api',
         baseUrl: d.vision.baseUrl,
         model: d.vision.model,
         proxyUrl: d.vision.proxyUrl,
@@ -245,4 +264,10 @@ function stripUndefined<T extends object>(obj: T): Partial<T> {
     if (v !== undefined) (out as Record<string, unknown>)[k] = v;
   }
   return out;
+}
+
+/** Keep the background readable and reject malformed values from old/manual files. */
+export function clampOpacity(value: number): number {
+  if (!Number.isFinite(value)) return 0.94;
+  return Math.min(1, Math.max(0.35, value));
 }

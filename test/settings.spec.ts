@@ -153,6 +153,44 @@ describe('SettingsStore', () => {
     expect(s.getPublic().ui.fontScale).toBe('medium');
   });
 
+  it('defaults to API answers and a reusable local Codex thread', () => {
+    const s = new SettingsStore(file, fakeCipher);
+    expect(s.getPublic().llm.provider).toBe('api');
+    expect(s.getPublic().vision.provider).toBe('api');
+    expect(s.getPublic().llm.codex).toEqual({ cwd: '', reuseThread: true });
+  });
+
+  it('round-trips the Codex provider settings without clobbering API config', () => {
+    const s = new SettingsStore(file, fakeCipher);
+    s.applyPatch({
+      llm: { provider: 'codex', codex: { cwd: '/tmp/project', reuseThread: false } },
+    });
+    const s2 = new SettingsStore(file, fakeCipher);
+    expect(s2.getPublic().llm.provider).toBe('codex');
+    expect(s2.getPublic().llm.codex).toEqual({ cwd: '/tmp/project', reuseThread: false });
+    expect(s2.data.llm.baseUrl).toBe('https://api.deepseek.com/v1');
+  });
+
+  it('round-trips a Codex vision provider without clobbering its API config', () => {
+    const s = new SettingsStore(file, fakeCipher);
+    s.applyPatch({
+      vision: { provider: 'api', baseUrl: 'https://vision.example/v1', model: 'vision-1', apiKey: 'sk-v' },
+    });
+    s.applyPatch({ vision: { provider: 'codex' } });
+    const s2 = new SettingsStore(file, fakeCipher);
+    expect(s2.getPublic().vision.provider).toBe('codex');
+    expect(s2.data.vision.baseUrl).toBe('https://vision.example/v1');
+    expect(s2.getVisionApiKey()).toBe('sk-v');
+  });
+
+  it('clamps background opacity to the supported readable range', () => {
+    const s = new SettingsStore(file, fakeCipher);
+    s.applyPatch({ ui: { opacity: 0.1 } });
+    expect(s.getPublic().ui.opacity).toBe(0.35);
+    s.applyPatch({ ui: { opacity: 2 } });
+    expect(s.getPublic().ui.opacity).toBe(1);
+  });
+
   it('theme/fontScale patch round-trips and fills defaults for older files', () => {
     writeFileSync(file, JSON.stringify({ version: 1, ui: { stealth: false } }), 'utf8');
     const s = new SettingsStore(file, fakeCipher);
