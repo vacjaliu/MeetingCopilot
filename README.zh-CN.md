@@ -30,8 +30,9 @@
 
 ## 功能亮点
 
-- 🎧 **直接听对方的声音，不进会**：Windows 采集系统回环音频；macOS 使用可选择的音频输入（会议/系统声音可通过 BlackHole 等虚拟设备路由）。麦克风为独立通道，可单独转录你自己的发言。
+- 🎧 **直接听对方的声音，不进会**：Windows 采集系统回环音频；macOS 可采集全部系统声音，也可通过内置的本地 ScreenCaptureKit 辅助程序精确隔离一个正在运行的应用（Chrome、QQ、Zoom 等），BlackHole 仍可作为输入设备回退。麦克风为独立通道，可单独转录你自己的发言。
 - ⚡ **流式转录，四种后端随心切**：本地 FunASR 流式（默认，免费且隐私，Python 引擎由应用自动拉起回收）· 本地 Whisper turbo（离线兜底，DirectML GPU）· 阿里云 `fun-asr-realtime`（云端逐字流式）· MiMo 按段。说话中即出灰色实时字幕。
+- 💾 **录音与带时间逐字稿实时存盘**：点「开始」默认同时录制对方和我的独立 16 kHz 音轨，并持续写入 JSONL、Markdown 和实时 partial 检查点。两个 WAV 共用同一时间轴；应用异常退出后会修复 WAV 头并标记恢复状态。
 - 🌍 **中英双语开箱即用**：一场会里中英夹着说，转录自动识别语言切换，不用动任何设置；答案语言点一下 `答:EN` 就切成英文提词，照样贴合你的简历——外企英文面试直接用。
 - 🌐 **界面中英文一键切换**：按钮、提示、对话框、状态栏全部有中英两套文案，在 *设置 → 外观 → 界面语言* 里切换；首次启动自动跟随系统语言。界面语言与答案语言互相独立——可以英文界面配中文答案，反之亦然。
 - 🧠 **第一人称提词式回答**：自带 key（BYOK），任何 OpenAI 兼容大模型均可（推荐 DeepSeek）。答案就是你能一字不改念出来的话——先结论后要点；行为题按 STAR 展开；技术题先思路再关键点、必要时给复杂度；绝不编造简历之外的经历。
@@ -88,6 +89,8 @@ npm start          # 跨平台；Windows 也可使用 start.bat
 3. 点 **▶ 开始**——对方说的每句话出现在左栏。点气泡上的 **⚡答**，或打开 **持续答** 让提问自动触发回答。
 4. 点 **📄 / 📋** 导入你的简历和岗位 JD，回答会牢牢贴合你的真实经历。
 
+默认存盘位置为 `~/Documents/MeetingCopilot Recordings/YYYY-MM-DD/时间_会话名/`。可在 **设置 → 音频输入** 同时启用系统声音、指定应用、麦克风或其他输入设备并分别标注；每个输入在 `audio/` 下生成独立 WAV。逐字稿与来源、暂停区间和音轨状态记录在 `transcript.jsonl`、`transcript.md`、`live.json` 和 `manifest.json`。
+
 > 🇨🇳 国内 npm / Electron 下载慢时，在项目根目录建 `.npmrc`：
 > `registry=https://registry.npmmirror.com` 和
 > `electron_mirror=https://npmmirror.com/mirrors/electron/`。
@@ -99,7 +102,7 @@ npm start          # 跨平台；Windows 也可使用 start.bat
 | 平台 | 音频采集 | 隐身 | 指南 |
 |---|---|---|---|
 | 🪟 **Windows 10 / 11** | 系统回环——零配置 | 窗口对采集不可见 | **[docs/windows/SETUP.zh-CN.md](docs/windows/SETUP.zh-CN.md)** |
-| 🍎 **macOS 14+（Apple 芯片）** | 输入设备 + [BlackHole](https://github.com/ExistentialAudio/BlackHole) 路由 | 尽力而为（ScreenCaptureKit 可能捕获） | **[docs/macos/SETUP.zh-CN.md](docs/macos/SETUP.zh-CN.md)** |
+| 🍎 **macOS 14+（Apple 芯片）** | 原生全系统/单应用采集；BlackHole 回退 | 尽力而为（ScreenCaptureKit 可能捕获） | **[docs/macos/SETUP.zh-CN.md](docs/macos/SETUP.zh-CN.md)** |
 
 ## 转录后端
 
@@ -144,8 +147,9 @@ node tools/rt-asr-smoke.mjs   # 流式转录协议冒烟（需设 MC_RT_URL / MC
 ## 隐私
 
 - API key 使用 Electron `safeStorage`（Windows DPAPI / macOS Keychain）加密落盘，永远不进渲染进程。
-- 全部数据位于 Electron 的用户数据目录（Windows：`%APPDATA%/MeetingCopilot/`；macOS：`~/Library/Application Support/MeetingCopilot/`）。无遥测、无账号、无服务器。
+- 设置、会话和资料位于 Electron 用户数据目录；录音与逐字稿默认位于 `~/Documents/MeetingCopilot Recordings/`（可在设置中更改）。无遥测、无账号、无自建服务器。
 - 用本地转录后端时，音频不出你的电脑；大模型自带 key，转录文本只发给你自己配置的服务商。
+- 录音前请确认已经获得必要的知情同意，并遵守所在地法律、会议规则和组织的数据保留政策。
 
 ## 免责声明
 

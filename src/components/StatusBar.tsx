@@ -1,13 +1,20 @@
 import type { AsrUiState, HudStats } from '../App';
+import type { RecordingInfo } from '../../shared/protocol';
 import { useT } from '../i18n';
 
 export function StatusBar({
   asr,
   capturing,
+  captureStarting,
+  recording,
+  recordingNotice,
   hud,
 }: {
   asr: AsrUiState;
   capturing: boolean;
+  captureStarting?: boolean;
+  recording?: RecordingInfo | null;
+  recordingNotice?: string | null;
   hud?: HudStats;
 }) {
   const t = useT();
@@ -19,7 +26,7 @@ export function StatusBar({
         {asr.phase === 'ready' && (
           <>
             <span className={capturing ? 'tag tag-live' : 'tag'}>
-              {capturing ? t.status.state[asr.workerState] : t.status.idle}
+              {captureStarting ? t.status.requestingAudio : capturing ? t.status.state[asr.workerState] : t.status.idle}
             </span>
             <span className={asr.gpuSuspect ? 'tag tag-err' : 'tag tag-ok'}>
               {asr.gpuSuspect ? t.status.gpuBad : t.status.gpuOk}
@@ -27,9 +34,22 @@ export function StatusBar({
           </>
         )}
         {asr.lastError && (
-          <span className="tag tag-err" title={asr.lastError}>
-            ⚠
+          <span className="tag tag-err status-error-message" title={asr.lastError}>
+            ⚠ {asr.lastError}
           </span>
+        )}
+        {(recording?.status === 'recording' || recording?.status === 'paused') && (
+          <span className="tag tag-live" title={recording.dir}>
+            {recording.status === 'paused' ? '录音已暂停' : t.status.recording}
+          </span>
+        )}
+        {recording && recording.status !== 'recording' && recording.status !== 'paused' && (
+          <button className="tag status-folder" title={recording.dir} onClick={() => void window.mc.openRecordingDir(recording.dir)}>
+            {recording.status === 'failed' ? t.status.recordingError : t.status.recordingSaved}
+          </button>
+        )}
+        {recordingNotice && (
+          <span className="tag tag-err status-error-message" title={recordingNotice}>⚠ {recordingNotice}</span>
         )}
       </div>
       {hud && (

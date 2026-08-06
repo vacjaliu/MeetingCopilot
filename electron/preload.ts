@@ -2,10 +2,16 @@ import { contextBridge, ipcRenderer } from 'electron';
 import {
   IPC,
   type AsrEvent,
+  type AudioSourceRef,
+  type CaptureAppInfo,
   type KbSlot,
   type LlmAskPayload,
   type LlmEvent,
   type PublicSettings,
+  type RecordingEvent,
+  type RecordingHookRequest,
+  type RecordingHookResult,
+  type RecordingInfo,
   type SessionsFile,
   type SettingsPatch,
   type VisionAskPayload,
@@ -23,9 +29,21 @@ export interface McApi {
   loadSessions(): Promise<SessionsFile>;
   saveSessions(data: SessionsFile): void;
   setStealth(on: boolean): Promise<boolean>;
-  sendPcm(buf: ArrayBuffer, captureTs: number, channel: 'them' | 'me'): void;
+  sendPcm(buf: ArrayBuffer, captureTs: number, channel: 'them' | 'me', source?: AudioSourceRef): void;
   captureStarted(): void;
-  captureStopped(): void;
+  captureStopped(): Promise<boolean>;
+  startRecording(input: { sessionId: string; sessionName: string }): Promise<RecordingInfo | null>;
+  pauseRecording(): Promise<RecordingInfo | null>;
+  resumeRecording(): Promise<RecordingInfo | null>;
+  stopRecording(input?: { error?: string }): Promise<RecordingInfo | null>;
+  runRecordingHook(input: RecordingHookRequest): Promise<RecordingHookResult>;
+  warnRecording(message: string, inputId?: string): void;
+  pickRecordingDir(): Promise<string | null>;
+  openRecordingDir(directory?: string): Promise<string>;
+  onRecordingEvent(cb: (event: RecordingEvent) => void): () => void;
+  listAudioApps(): Promise<CaptureAppInfo[]>;
+  startAppAudio(app: Pick<CaptureAppInfo, 'bundleId' | 'name'> & { inputId: string; label: string; role: 'them' | 'me' }): Promise<AudioSourceRef>;
+  stopAppAudio(inputId?: string): Promise<void>;
   translate(text: string): Promise<string>;
   onAsrEvent(cb: (ev: AsrEvent) => void): () => void;
   /** pull the last ready/status events (call AFTER onAsrEvent subscription) */
@@ -63,9 +81,25 @@ const api: McApi = {
   loadSessions: () => ipcRenderer.invoke(IPC.sessionsLoad),
   saveSessions: (data) => ipcRenderer.send(IPC.sessionsSave, data),
   setStealth: (on) => ipcRenderer.invoke(IPC.stealthSet, on),
-  sendPcm: (buf, captureTs, channel) => ipcRenderer.send(IPC.capturePcm, buf, captureTs, channel),
+  sendPcm: (buf, captureTs, channel, source) => ipcRenderer.send(IPC.capturePcm, buf, captureTs, channel, source),
   captureStarted: () => ipcRenderer.send(IPC.captureStarted),
-  captureStopped: () => ipcRenderer.send(IPC.captureStopped),
+  captureStopped: () => ipcRenderer.invoke(IPC.captureStopped),
+  startRecording: (input) => ipcRenderer.invoke(IPC.recordingStart, input),
+  pauseRecording: () => ipcRenderer.invoke(IPC.recordingPause),
+  resumeRecording: () => ipcRenderer.invoke(IPC.recordingResume),
+  stopRecording: (input) => ipcRenderer.invoke(IPC.recordingStop, input),
+  runRecordingHook: (input) => ipcRenderer.invoke(IPC.recordingHookRun, input),
+  warnRecording: (message, inputId) => ipcRenderer.send(IPC.recordingWarn, message, inputId),
+  pickRecordingDir: () => ipcRenderer.invoke(IPC.recordingPickDir),
+  openRecordingDir: (directory) => ipcRenderer.invoke(IPC.recordingOpenDir, directory),
+  onRecordingEvent: (cb) => {
+    const listener = (_e: Electron.IpcRendererEvent, event: RecordingEvent) => cb(event);
+    ipcRenderer.on(IPC.recordingEvent, listener);
+    return () => ipcRenderer.removeListener(IPC.recordingEvent, listener);
+  },
+  listAudioApps: () => ipcRenderer.invoke(IPC.audioAppsList),
+  startAppAudio: (app) => ipcRenderer.invoke(IPC.appAudioStart, app),
+  stopAppAudio: (inputId) => ipcRenderer.invoke(IPC.appAudioStop, inputId),
   translate: (text) => ipcRenderer.invoke(IPC.translateText, text),
   onAsrEvent: (cb) => {
     const listener = (_e: Electron.IpcRendererEvent, ev: AsrEvent) => cb(ev);

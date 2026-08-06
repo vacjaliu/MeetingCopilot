@@ -2,9 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AnswerLang,
   AsrEvent,
+  AudioInputConfig,
+  AudioSourceRef,
+  CaptureAppInfo,
   KbSlot,
   LlmAskPayload,
   PublicSettings,
+  RecordingInfo,
+  Speaker,
   StoredSession,
 } from '../shared/protocol';
 import {
@@ -14,8 +19,8 @@ import {
   reindexSegments,
   type TranscriptSegment,
 } from '../shared/transcript';
-import { isLikelyQuestion } from '../shared/textHeuristics';
-import { captureKindForPlatform } from '../shared/platform';
+import { answerTurnLabel, shouldAutoAnswer } from '../shared/answerOrigin';
+import { selectInterviewMaterials } from '../shared/sceneContext';
 import { LoopbackCapture } from './audio/loopbackCapture';
 import { MicCapture, listMics } from './audio/micCapture';
 import { TranscriptPanel } from './components/TranscriptPanel';
@@ -69,21 +74,21 @@ function deriveName(text: string, fallback: string): string {
 export function App() {
   const [settings, setSettings] = useState<PublicSettings | null>(null);
   const [asr, setAsr] = useState<AsrUiState>({ phase: 'loading', workerState: 'loading' });
-  const [capturing, setCapturing] = useState(false);
+  const [captureState, setCaptureState] = useState<'idle' | 'starting' | 'recording' | 'paused'>('idle');
+  const [captureStarting, setCaptureStarting] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
-  const [showHud, setShowHud] = useState(true);
   const [hud, setHud] = useState<HudStats>({ count: 0 });
   const [continuous, setContinuous] = useState(false);
   const [mics, setMics] = useState<{ deviceId: string; label: string }[]>([]);
-  const [micActive, setMicActive] = useState(false);
-  const [partials, setPartials] = useState<{ them?: string; me?: string }>({});
+  const [audioApps, setAudioApps] = useState<CaptureAppInfo[]>([]);
+  const [recordingInfo, setRecordingInfo] = useState<RecordingInfo | null>(null);
+  const [recordingNotice, setRecordingNotice] = useState<string | null>(null);
+  const [partials, setPartials] = useState<Record<string, { text: string; speaker: 'them' | 'me'; source?: AudioSourceRef }>>({});
   const [sessions, setSessions] = useState<StoredSession[]>([]);
   const [currentId, setCurrentId] = useState<string>('');
   const [kbNotice, setKbNotice] = useState<string | null>(null);
 
-  const loopbackRef = useRef<LoopbackCapture | null>(null);
-  const themInputRef = useRef<MicCapture | null>(null);
-  const micRef = useRef<MicCapture | null>(null);
+  const inputCapturesRef = useRef(new Map<string, LoopbackCapture | MicCapture>());
   const settingsRef = useRef<PublicSettings | null>(null);
   const e2eSamples = useRef<number[]>([]);
   const sessionsRef = useRef<StoredSession[]>([]);
@@ -91,16 +96,15 @@ export function App() {
   const answerLangRef = useRef<AnswerLang>('chinese');
   const requestSessionRef = useRef(new Map<string, string>());
   const loaded = useRef(false);
+  const captureStateRef = useRef(captureState);
 
   // UI language: settings-driven; ref mirror so stable callbacks stay fresh
   const t = getDict(settings?.ui.lang);
   const tRef = useRef<Dict>(t);
   tRef.current = t;
 
-  if (!loopbackRef.current) loopbackRef.current = new LoopbackCapture();
-  if (!themInputRef.current) themInputRef.current = new MicCapture();
-  if (!micRef.current) micRef.current = new MicCapture();
   settingsRef.current = settings;
+  captureStateRef.current = captureState;
   sessionsRef.current = sessions;
   currentIdRef.current = currentId;
 
@@ -137,11 +141,11 @@ export function App() {
   /** current session's dual-slot material (resume / JD / rolling memo) */
   const currentMaterial = useCallback((): { resume?: string; jd?: string; memo?: string } => {
     const s = sessionsRef.current.find((x) => x.id === currentIdRef.current);
-    return {
+    return selectInterviewMaterials(settingsRef.current?.llm.scene ?? 'interview', {
       resume: s?.resumeText || undefined,
       jd: s?.jdText || undefined,
       memo: s?.memo || undefined,
-    };
+    });
   }, []);
 
   /** P1-6: ask main to warm the DeepSeek prefix cache for the current material */
@@ -184,26 +188,38 @@ export function App() {
   );
 
   const askLlm = useCallback(
-    (mode: 'segment' | 'continuous' | 'free' | 'translate', text?: string) => {
+    (
+      mode: 'segment' | 'continuous' | 'free' | 'translate',
+      text?: string,
+      origin?: { speaker?: Speaker; source?: AudioSourceRef },
+    ) => {
       const sid = currentIdRef.current;
       if (!sid) return;
       const requestId = uid('req');
       const activeSession = sessionsRef.current.find((x) => x.id === sid);
       const segs = activeSession?.segments ?? [];
-      // continuous: resolve the actual question NOW — the other party's latest
-      // line — so the turn label (and thus session history) carries the real
-      // question instead of a constant '对方最新发言' (v1 history-label bug)
       let question = text;
+      let resolvedOrigin = origin;
       if (mode === 'continuous') {
-        for (let i = segs.length - 1; i >= 0; i--) {
-          if ((segs[i].speaker ?? 'them') === 'them') {
-            question = segs[i].text;
-            break;
-          }
+        const latest = segs[segs.length - 1];
+        if (!question && latest) {
+          question = latest.text;
+          resolvedOrigin = { speaker: latest.speaker, source: latest.source };
         }
       }
-      const label = question ?? (mode === 'continuous' ? tRef.current.app.latestRemark : '');
-      appendTurn(sid, { id: requestId, kind: mode, label, text: '', status: 'streaming' });
+      const rawLabel = question ?? (mode === 'continuous' ? tRef.current.app.latestRemark : '');
+      const label = mode === 'segment' || mode === 'continuous'
+        ? answerTurnLabel(rawLabel, resolvedOrigin)
+        : rawLabel;
+      appendTurn(sid, {
+        id: requestId,
+        kind: mode,
+        label,
+        text: '',
+        status: 'streaming',
+        speaker: resolvedOrigin?.speaker,
+        source: resolvedOrigin?.source,
+      });
       requestSessionRef.current.set(requestId, sid);
       if (mode === 'segment' || mode === 'free') maybeTitle(sid, text);
       const material = mode === 'translate' ? {} : currentMaterial();
@@ -269,6 +285,7 @@ export function App() {
     void window.mc.getSettings().then((s) => {
       setSettings(s);
       answerLangRef.current = s.llm.answerLang;
+      void listMics().then(setMics).catch(() => undefined);
     });
     void window.mc.loadSessions().then((f) => {
       if (f.sessions.length) {
@@ -299,9 +316,15 @@ export function App() {
       } else if (ev.kind === 'error') {
         setAsr((s) => ({ ...s, phase: ev.fatal ? 'error' : s.phase, lastError: ev.message }));
       } else if (ev.kind === 'partial') {
-        setPartials((p) => ({ ...p, [ev.speaker]: ev.text }));
+        const key = ev.source?.inputId || ev.speaker;
+        setPartials((p) => ({ ...p, [key]: { text: ev.text, speaker: ev.speaker, source: ev.source } }));
       } else if (ev.kind === 'segment') {
-        setPartials((p) => ({ ...p, [ev.speaker]: undefined })); // final replaces the live partial
+        const key = ev.source?.inputId || ev.speaker;
+        setPartials((p) => {
+          const next = { ...p };
+          delete next[key];
+          return next;
+        }); // final replaces only this input's live partial
         const e2eMs = Date.now() - ev.timings.speechEndTs;
         const inferMs = ev.timings.inferEndTs - ev.timings.inferStartTs;
         e2eSamples.current.push(e2eMs);
@@ -326,6 +349,7 @@ export function App() {
                     text: ev.text,
                     lang: ev.lang,
                     speaker: ev.speaker,
+                    source: ev.source,
                     startTs: ev.timings.speechStartTs,
                     endTs: ev.timings.speechEndTs,
                     e2eMs,
@@ -377,12 +401,24 @@ export function App() {
     });
 
     const offShot = window.mc.onShotHotkey(() => void doRegionShot());
+    const offRecording = window.mc.onRecordingEvent((event) => {
+      if (event.kind === 'started') {
+        setRecordingInfo(event.info);
+        setRecordingNotice(null);
+      } else if (event.kind === 'stopped' || event.kind === 'recovered') {
+        setRecordingInfo(event.info);
+      } else {
+        if (event.info) setRecordingInfo(event.info);
+        if ('message' in event) setRecordingNotice(event.message);
+      }
+    });
 
     window.__mcAutoStart = () => void startCapture();
     return () => {
       off();
       offLlm();
       offShot();
+      offRecording();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -424,72 +460,183 @@ export function App() {
   useEffect(() => {
     if (!loaded.current || !currentId) return;
     prewarm(false);
-  }, [currentId, prewarm]);
+  }, [currentId, settings?.llm.scene, prewarm]);
 
-  // continuous mode: only the OTHER party's questions trigger it (never my own
-  // mic), question-gated + append, per current session.
+  // Continuous mode is source-neutral: any configured role can ask a question.
   const lastSeg = segments.length ? segments[segments.length - 1] : null;
   useEffect(() => {
     if (!continuous || !lastSeg) return;
-    if ((lastSeg.speaker ?? 'them') !== 'them') return; // ignore my own voice
-    if (!isLikelyQuestion(lastSeg.text)) return;
-    const timer = setTimeout(() => askLlm('continuous'), 1100);
+    if (!shouldAutoAnswer(lastSeg.text, lastSeg.speaker)) return;
+    const timer = setTimeout(() => askLlm('continuous', lastSeg.text, {
+      speaker: lastSeg.speaker,
+      source: lastSeg.source,
+    }), 1100);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [continuous, lastSeg?.id, lastSeg?.endTs]);
 
-  // Windows: Electron system loopback. macOS/Linux: selected ordinary input
-  // (typically a virtual audio device for meeting/system audio).
-  const startCapture = useCallback(async () => {
-    const inputMode = captureKindForPlatform(window.mc.platform) === 'input';
-    const cap = inputMode ? themInputRef.current! : loopbackRef.current!;
-    if (cap.running) return;
-    try {
-      if (inputMode) {
-        await themInputRef.current!.start(
-          settingsRef.current?.audio.themDeviceId,
-          (buf, ts) => window.mc.sendPcm(buf, ts, 'them'),
-          { audioProcessing: false },
-        );
-        void listMics().then(setMics).catch(() => undefined);
-      } else {
-        await loopbackRef.current!.start((buf, ts) => window.mc.sendPcm(buf, ts, 'them'));
+  const stopInputCaptures = useCallback(async () => {
+    const captures = [...inputCapturesRef.current.values()];
+    inputCapturesRef.current.clear();
+    await Promise.all([
+      ...captures.map((capture) => capture.stop()),
+      window.mc.stopAppAudio(),
+    ]);
+  }, []);
+
+  const startConfiguredInputs = useCallback(async (inputs: AudioInputConfig[]): Promise<number> => {
+    let started = 0;
+    for (const input of inputs.filter((item) => item.enabled)) {
+      try {
+        if (input.kind === 'application') {
+          if (!input.appBundleId) throw new Error(tRef.current.app.applicationSourceMissing);
+          await window.mc.startAppAudio({
+            inputId: input.id,
+            bundleId: input.appBundleId,
+            name: input.appName || input.label,
+            label: input.label,
+            role: input.role,
+          });
+        } else if (input.kind === 'system') {
+          const capture = new LoopbackCapture();
+          await capture.start(window.mc.platform, (buf, ts, actual) => {
+            window.mc.sendPcm(buf, ts, input.role, { ...actual, inputId: input.id, label: input.label });
+          });
+          inputCapturesRef.current.set(input.id, capture);
+        } else {
+          const capture = new MicCapture();
+          await capture.start(
+            input.deviceId,
+            (buf, ts, actual) => {
+              window.mc.sendPcm(buf, ts, input.role, {
+                ...actual,
+                kind: input.kind,
+                inputId: input.id,
+                label: input.label,
+              });
+            },
+            { audioProcessing: input.kind === 'microphone', sourceKind: input.kind },
+          );
+          inputCapturesRef.current.set(input.id, capture);
+        }
+        started += 1;
+      } catch (error) {
+        const message = `${input.label}：${(error as Error).message}`;
+        window.mc.warnRecording(message, input.id);
+        setRecordingNotice(message);
       }
-      window.mc.captureStarted();
-      setCapturing(true);
-      prewarm(true); // ▶ = the meeting starts — build the KV prefix cache now
-    } catch (e) {
-      setAsr((s) => ({ ...s, lastError: tRef.current.app.captureStartFail((e as Error).message) }));
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    void listMics().then(setMics).catch(() => undefined);
+    return started;
   }, []);
 
-  const stopCapture = useCallback(async () => {
-    const cap =
-      captureKindForPlatform(window.mc.platform) === 'input'
-        ? themInputRef.current!
-        : loopbackRef.current!;
-    await cap.stop();
-    window.mc.captureStopped();
-    setCapturing(false);
-  }, []);
-
-  // 🎤 独立麦克风采集：只转麦克风(我)，与系统声音互不影响，按钮直接控制起停
-  const toggleMicCapture = useCallback(async () => {
-    const mic = micRef.current!;
-    if (mic.running) {
-      await mic.stop();
-      setMicActive(false);
+  const startCapture = useCallback(async () => {
+    const cfg = settingsRef.current;
+    const previous = captureStateRef.current;
+    if (!cfg || previous === 'recording' || previous === 'starting') return;
+    const inputs = cfg.audio.inputs.filter((input) => input.enabled);
+    if (!inputs.length) {
+      setAsr((s) => ({ ...s, lastError: '请先在设置中启用至少一个音频输入' }));
       return;
     }
+    setCaptureStarting(true);
+    setCaptureState('starting');
+    captureStateRef.current = 'starting';
+    let archiveStarted = previous === 'paused';
     try {
-      await mic.start(settings?.audio.micDeviceId, (buf, ts) => window.mc.sendPcm(buf, ts, 'me'));
-      setMicActive(true);
-      if (mics.length === 0) void listMics().then(setMics);
-    } catch (e) {
-      setAsr((s) => ({ ...s, lastError: tRef.current.app.micStartFail((e as Error).message) }));
+      const session = sessionsRef.current.find((item) => item.id === currentIdRef.current);
+      if (previous !== 'paused' && cfg.recording.enabled && session) {
+        const info = await window.mc.startRecording({ sessionId: session.id, sessionName: session.name });
+        archiveStarted = !!info;
+        if (info) setRecordingInfo(info);
+      }
+      const started = await startConfiguredInputs(inputs);
+      if (started === 0) throw new Error('所有音频输入均启动失败');
+      if (previous === 'paused' && archiveStarted) {
+        const info = await window.mc.resumeRecording();
+        if (info) setRecordingInfo(info);
+      }
+      window.mc.captureStarted();
+      setCaptureState('recording');
+      captureStateRef.current = 'recording';
+      setRecordingNotice(started < inputs.length ? `已启动 ${started}/${inputs.length} 个音频输入` : null);
+      prewarm(true);
+    } catch (error) {
+      await stopInputCaptures();
+      if (archiveStarted && previous !== 'paused') await window.mc.stopRecording({ error: (error as Error).message });
+      const message = tRef.current.app.captureStartFail((error as Error).message);
+      setAsr((s) => ({ ...s, lastError: message }));
+      setCaptureState(previous === 'paused' ? 'paused' : 'idle');
+      captureStateRef.current = previous === 'paused' ? 'paused' : 'idle';
+    } finally {
+      setCaptureStarting(false);
     }
-  }, [settings, mics]);
+  }, [prewarm, startConfiguredInputs, stopInputCaptures]);
+
+  const pauseCapture = useCallback(async () => {
+    if (captureStateRef.current !== 'recording') return;
+    await stopInputCaptures();
+    setRecordingNotice('等待最终转写…');
+    await window.mc.captureStopped();
+    const info = await window.mc.pauseRecording();
+    if (info) setRecordingInfo(info);
+    setCaptureState('paused');
+    captureStateRef.current = 'paused';
+  }, [stopInputCaptures]);
+
+  const stopCapture = useCallback(async () => {
+    if (captureStateRef.current === 'idle') return;
+    await stopInputCaptures();
+    setRecordingNotice('等待最终转写…');
+    await window.mc.captureStopped();
+    const info = await window.mc.stopRecording();
+    if (info) setRecordingInfo(info);
+    setCaptureState('idle');
+    captureStateRef.current = 'idle';
+    const cfg = settingsRef.current;
+    if (!info || info.status !== 'stopped' || !cfg?.recording.codexHook?.enabled) return;
+    const session = sessionsRef.current.find((item) => item.id === currentIdRef.current);
+    if (!session) return;
+    const turnId = `hook-${info.runId}`;
+    appendTurn(session.id, {
+      id: turnId,
+      kind: 'hook',
+      label: '录音完成 Hook',
+      text: '',
+      status: 'streaming',
+    });
+    setRecordingNotice('Codex 处理中…');
+    const material = currentMaterial();
+    try {
+      const result = await window.mc.runRecordingHook({
+        recording: info,
+        sessionId: session.id,
+        sessionName: session.name,
+        codexThreadId: session.codexThreadId,
+        resume: material.resume,
+        jd: material.jd,
+      });
+      patchSession(session.id, (stored) => ({
+        ...stored,
+        ...(result.threadId ? { codexThreadId: result.threadId } : {}),
+        turns: stored.turns.map((turn) => turn.id === turnId
+          ? result.status === 'succeeded'
+            ? { ...turn, text: result.text ?? '', status: 'done' as const }
+            : { ...turn, status: 'error' as const, error: result.error ?? 'Codex Hook 未执行' }
+          : turn),
+      }));
+      setRecordingNotice(result.status === 'succeeded' ? 'Codex 已完成' : `Codex 执行失败：${result.error ?? '未执行'}`);
+    } catch (error) {
+      const message = (error as Error).message;
+      patchSession(session.id, (stored) => ({
+        ...stored,
+        turns: stored.turns.map((turn) => turn.id === turnId
+          ? { ...turn, status: 'error' as const, error: message }
+          : turn),
+      }));
+      setRecordingNotice(`Codex 执行失败：${message}`);
+    }
+  }, [appendTurn, currentMaterial, patchSession, stopInputCaptures]);
 
   const setSeg = useCallback(
     (segId: number, patch: Partial<TranscriptSegment>) => {
@@ -517,12 +664,6 @@ export function App() {
     [setSeg],
   );
 
-  const toggleStealth = useCallback(async () => {
-    if (!settings) return;
-    const on = await window.mc.setStealth(!settings.ui.stealth);
-    setSettings({ ...settings, ui: { ...settings.ui, stealth: on } });
-  }, [settings]);
-
   const toggleAnswerLang = useCallback(async () => {
     if (!settings) return;
     const next: AnswerLang = settings.llm.answerLang === 'chinese' ? 'english' : 'chinese';
@@ -533,47 +674,12 @@ export function App() {
     prewarm(false); // lang is part of the stable prefix → mark dirty / reheat
   }, [settings, prewarm]);
 
-  const toggleAnswerModel = useCallback(async () => {
-    if (!settings) return;
-    const updated = await window.mc.setSettings({ llm: { answerWithVision: !settings.llm.answerWithVision } });
-    setSettings(updated);
-  }, [settings]);
-
-  const selectMic = useCallback(
-    async (deviceId: string) => {
-      const updated = await window.mc.setSettings({ audio: { micDeviceId: deviceId || undefined } });
-      setSettings(updated);
-      // if the mic is currently on, restart it on the newly chosen device
-      const mic = micRef.current!;
-      if (mic.running) {
-        await mic.stop();
-        await mic
-          .start(deviceId || undefined, (buf, ts) => window.mc.sendPcm(buf, ts, 'me'))
-          .catch(() => setMicActive(false));
-      }
-    },
-    [],
-  );
-
-  const selectThemInput = useCallback(async (deviceId: string) => {
-    const updated = await window.mc.setSettings({ audio: { themDeviceId: deviceId || undefined } });
-    setSettings(updated);
-    settingsRef.current = updated;
-    const input = themInputRef.current!;
-    if (input.running) {
-      await input.stop();
-      await input
-        .start(
-          deviceId || undefined,
-          (buf, ts) => window.mc.sendPcm(buf, ts, 'them'),
-          { audioProcessing: false },
-        )
-        .catch((e) => {
-          window.mc.captureStopped();
-          setCapturing(false);
-          setAsr((s) => ({ ...s, lastError: tRef.current.app.themInputSwitchFail((e as Error).message) }));
-        });
-    }
+  const refreshAudioApps = useCallback(() => {
+    if (window.mc.platform !== 'darwin') return;
+    void window.mc
+      .listAudioApps()
+      .then(setAudioApps)
+      .catch((e) => setAsr((s) => ({ ...s, lastError: tRef.current.app.audioAppsListFail((e as Error).message) })));
   }, []);
 
   const clearTranscript = useCallback(() => {
@@ -659,12 +765,6 @@ export function App() {
     [patchSession, currentMaterial],
   );
 
-  const visionReady =
-    !!settings?.llm.answerWithVision &&
-    (settings?.vision.provider === 'codex'
-      ? !!settings.llm.codex.cwd
-      : !!settings?.vision.baseUrl && !!settings?.vision.model && !!settings?.vision.apiKeySet);
-
   return (
     <I18nProvider lang={settings?.ui.lang}>
     <div className="app">
@@ -672,88 +772,28 @@ export function App() {
         <span className="brand">MeetingCopilot</span>
         <div className="titlebar-actions">
           <button
-            className={capturing ? 'btn btn-live' : 'btn btn-primary'}
-            onClick={() => (capturing ? void stopCapture() : void startCapture())}
-            disabled={asr.phase !== 'ready'}
-            title={
-              captureKindForPlatform(window.mc.platform) === 'loopback'
-                ? capturing
-                  ? t.titlebar.stopTitle
-                  : t.titlebar.startTitle
-                : capturing
-                  ? t.titlebar.stopInputTitle
-                  : t.titlebar.startInputTitle
-            }
+            className="btn btn-record"
+            onClick={() => void startCapture()}
+            disabled={asr.phase !== 'ready' || captureStarting || captureState === 'recording'}
+            title={captureState === 'paused' ? '继续录音' : t.titlebar.startTitle}
           >
-            {capturing ? t.titlebar.stop : t.titlebar.start}
-          </button>
-          {captureKindForPlatform(window.mc.platform) === 'input' && mics.length > 0 && (
-            <select
-              className="mic-select"
-              value={settings?.audio.themDeviceId ?? ''}
-              onChange={(e) => void selectThemInput(e.target.value)}
-              title={t.titlebar.themDeviceTitle}
-            >
-              <option value="">{t.titlebar.themDeviceDefault}</option>
-              {mics.map((m) => (
-                <option key={m.deviceId} value={m.deviceId}>
-                  {(m.label || t.titlebar.themDeviceDefault).slice(0, 14)}
-                </option>
-              ))}
-            </select>
-          )}
-          <button
-            className={continuous ? 'btn btn-on' : 'btn'}
-            onClick={() => setContinuous((v) => !v)}
-            title={t.titlebar.continuousTitle}
-          >
-            {t.titlebar.continuous}
+            {captureStarting ? '…' : '●'}
           </button>
           <button
-            className={settings?.llm.answerWithVision ? 'btn btn-on' : 'btn'}
-            onClick={() => void toggleAnswerModel()}
-            title={t.titlebar.modelTitle}
+            className="btn"
+            onClick={() => void pauseCapture()}
+            disabled={captureState !== 'recording'}
+            title="暂停录音"
           >
-            {settings?.llm.answerWithVision ? t.titlebar.vision : t.titlebar.textOnly}
-          </button>
-          <button className="btn" onClick={() => void toggleAnswerLang()} title={t.titlebar.answerLangTitle}>
-            {t.titlebar.answerLang(settings?.llm.answerLang === 'english')}
+            ⏸
           </button>
           <button
-            className={micActive ? 'btn btn-live' : 'btn'}
-            onClick={() => void toggleMicCapture()}
-            title={t.titlebar.micTitle}
+            className="btn"
+            onClick={() => void stopCapture()}
+            disabled={captureState === 'idle' || captureState === 'starting'}
+            title="停止录音"
           >
-            {micActive ? t.titlebar.micOn : t.titlebar.micOff}
-          </button>
-          {micActive && mics.length > 0 && (
-            <select
-              className="mic-select"
-              value={settings?.audio.micDeviceId ?? ''}
-              onChange={(e) => void selectMic(e.target.value)}
-              title={t.titlebar.micDeviceTitle}
-            >
-              <option value="">{t.titlebar.micDefault}</option>
-              {mics.map((m) => (
-                <option key={m.deviceId} value={m.deviceId}>
-                  {(m.label || t.titlebar.micDefault).slice(0, 10)}
-                </option>
-              ))}
-            </select>
-          )}
-          <button
-            className={settings?.ui.stealth ? 'btn btn-on' : 'btn'}
-            onClick={() => void toggleStealth()}
-            title={
-              window.mc.platform === 'darwin'
-                ? t.titlebar.stealthMacTitle
-                : t.titlebar.stealthTitle
-            }
-          >
-            {t.titlebar.stealth(!!settings?.ui.stealth)}
-          </button>
-          <button className="btn" onClick={() => setShowHud((v) => !v)} title={t.titlebar.hudTitle}>
-            HUD
+            ■
           </button>
           <button className="btn" onClick={() => setShowSettings((v) => !v)} title={t.titlebar.settingsTitle}>
             ⚙
@@ -770,6 +810,17 @@ export function App() {
       {showSettings && settings && (
         <SettingsPanel
           settings={settings}
+          mics={mics}
+          audioApps={audioApps}
+          onRefreshAudioApps={refreshAudioApps}
+          captureActive={captureState !== 'idle'}
+          resumeName={current?.resumeName}
+          resumeChars={current?.resumeText?.length}
+          jdName={current?.jdName}
+          jdChars={current?.jdText?.length}
+          notice={kbNotice}
+          onPickKb={(slot) => void pickKb(slot)}
+          onClearKb={clearKb}
           onSaved={(s) => {
             setSettings(s);
             answerLangRef.current = s.llm.answerLang;
@@ -783,7 +834,7 @@ export function App() {
         <TranscriptPanel
           segments={segments}
           partials={partials}
-          onAsk={(text) => askLlm('segment', text)}
+          onAsk={(text, source, speaker) => askLlm('segment', text, { source, speaker })}
           onTranslate={translateSegment}
           onClear={clearTranscript}
         />
@@ -791,18 +842,14 @@ export function App() {
           sessions={sessions}
           currentId={currentId}
           turns={current?.turns ?? []}
-          resumeName={current?.resumeName}
-          resumeChars={current?.resumeText?.length ?? 0}
-          jdName={current?.jdName}
-          jdChars={current?.jdText?.length ?? 0}
-          notice={kbNotice}
-          visionReady={visionReady}
+          continuous={continuous}
+          answerLang={settings?.llm.answerLang ?? 'chinese'}
+          onToggleContinuous={() => setContinuous((value) => !value)}
+          onToggleAnswerLang={() => void toggleAnswerLang()}
           onSwitch={setCurrentId}
           onNew={createSession}
           onDelete={deleteSession}
           onRename={renameSession}
-          onPickKb={(slot) => void pickKb(slot)}
-          onClearKb={clearKb}
           onCancel={cancelTurn}
           onClear={() => patchSession(currentIdRef.current, (s) => ({ ...s, turns: [] }))}
           onFreeAsk={(q) => askLlm('free', q)}
@@ -810,7 +857,14 @@ export function App() {
         />
       </div>
 
-      <StatusBar asr={asr} capturing={capturing} hud={showHud ? hud : undefined} />
+      <StatusBar
+        asr={asr}
+        capturing={captureState === 'recording'}
+        captureStarting={captureStarting}
+        recording={recordingInfo}
+        recordingNotice={recordingNotice}
+        hud={settings?.ui.showHud ? hud : undefined}
+      />
     </div>
     </I18nProvider>
   );

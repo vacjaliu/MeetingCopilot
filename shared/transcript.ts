@@ -4,12 +4,16 @@
  * same-speaker segments that arrive close together, capped in length.
  */
 
+import type { AudioSourceRef } from './protocol';
+
 export interface TranscriptSegment {
   id: number;
   text: string;
   lang?: string;
   /** 'them' (system audio) | 'me' (microphone); default 'them' */
   speaker?: 'them' | 'me';
+  /** source captured with this segment; absent on legacy sessions */
+  source?: AudioSourceRef;
   /** inline Chinese translation (off-session, user-triggered) */
   translation?: string;
   translating?: boolean;
@@ -66,6 +70,7 @@ export function appendSegment(
   if (
     last &&
     (last.speaker ?? 'them') === (seg.speaker ?? 'them') &&
+    audioSourceKey(last.source) === audioSourceKey(seg.source) &&
     !last.translation &&
     !last.translating
   ) {
@@ -89,6 +94,11 @@ export function appendSegment(
   const next = [...list, { ...seg, text }];
   if (next.length > opts.maxSegments) next.splice(0, next.length - opts.maxSegments);
   return next;
+}
+
+function audioSourceKey(source: AudioSourceRef | undefined): string {
+  if (!source) return '';
+  return `${source.inputId ?? ''}:${source.kind}:${source.id ?? ''}:${source.label ?? ''}`;
 }
 
 /**

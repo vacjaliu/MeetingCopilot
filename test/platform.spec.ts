@@ -17,9 +17,9 @@ describe('platform defaults', () => {
     });
   });
 
-  it('uses Electron loopback only on Windows', () => {
+  it('uses native system audio on Windows and current macOS, input on Linux', () => {
     expect(captureKindForPlatform('win32')).toBe('loopback');
-    expect(captureKindForPlatform('darwin')).toBe('input');
+    expect(captureKindForPlatform('darwin')).toBe('loopback');
     expect(captureKindForPlatform('linux')).toBe('input');
   });
 

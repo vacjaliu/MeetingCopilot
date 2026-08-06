@@ -11,7 +11,7 @@
 import { utilityProcess } from 'electron';
 import { join } from 'path';
 import type { WorkerInMessage, WorkerOutMessage } from './asr/contract';
-import type { AsrEvent } from '../shared/protocol';
+import type { AsrEvent, AudioSourceRef } from '../shared/protocol';
 
 export interface AsrHostOptions {
   backend: 'local' | 'cloud' | 'cloud-realtime';
@@ -28,6 +28,8 @@ export class AsrHost {
   /** replayed to late-attaching windows */
   lastReady: AsrEvent | null = null;
   lastStatus: AsrEvent | null = null;
+  private drainSeq = 0;
+  private drainWaiters = new Map<string, (ok: boolean) => void>();
 
   onEvent(cb: (ev: AsrEvent) => void): () => void {
     this.listeners.add(cb);
@@ -65,6 +67,7 @@ export class AsrHost {
             text: msg.text,
             lang: msg.lang,
             speaker: msg.speaker,
+            source: msg.source,
             audioMs: msg.audioMs,
             timings: {
               speechStartTs: msg.speechStartTs,
@@ -76,13 +79,17 @@ export class AsrHost {
           });
           break;
         case 'partial':
-          this.emit({ kind: 'partial', speaker: msg.speaker, text: msg.text });
+          this.emit({ kind: 'partial', speaker: msg.speaker, text: msg.text, source: msg.source });
           break;
         case 'status':
           this.emit({ kind: 'status', state: msg.state, queuedSegments: msg.queuedSegments });
           break;
         case 'error':
           this.emit({ kind: 'error', message: msg.message, fatal: msg.fatal });
+          break;
+        case 'drained':
+          this.drainWaiters.get(msg.requestId)?.(true);
+          this.drainWaiters.delete(msg.requestId);
           break;
       }
     });
@@ -91,6 +98,8 @@ export class AsrHost {
         this.emit({ kind: 'error', message: `asr process exited with code ${code}`, fatal: true });
       }
       this.child = null;
+      for (const resolve of this.drainWaiters.values()) resolve(false);
+      this.drainWaiters.clear();
     });
 
     this.send({
@@ -108,10 +117,10 @@ export class AsrHost {
     this.child?.postMessage(msg);
   }
 
-  sendPcm(buf: ArrayBuffer, captureTs: number, channel: 'them' | 'me'): void {
+  sendPcm(buf: ArrayBuffer, captureTs: number, channel: 'them' | 'me', source?: AudioSourceRef): void {
     if (!this.child) return;
     // ~6.4 KB per 100 ms frame — structured-clone copy is negligible
-    this.send({ type: 'pcm', pcm: new Float32Array(buf), captureTs, channel });
+    this.send({ type: 'pcm', pcm: new Float32Array(buf), captureTs, channel, source });
   }
 
   setLanguage(language: 'auto' | string): void {
@@ -120,6 +129,22 @@ export class AsrHost {
 
   flush(): void {
     this.send({ type: 'flush' });
+  }
+
+  async flushAndWait(timeoutMs = 8_000): Promise<boolean> {
+    if (!this.child) return true;
+    const requestId = `drain-${++this.drainSeq}-${Date.now()}`;
+    return new Promise<boolean>((resolve) => {
+      const timer = setTimeout(() => {
+        this.drainWaiters.delete(requestId);
+        resolve(false);
+      }, timeoutMs);
+      this.drainWaiters.set(requestId, (ok) => {
+        clearTimeout(timer);
+        resolve(ok);
+      });
+      this.send({ type: 'flush', requestId });
+    });
   }
 
   async stop(): Promise<void> {

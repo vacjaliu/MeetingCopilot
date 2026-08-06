@@ -3,6 +3,9 @@
  * platforms without Electron loopback, for the other-party channel (including
  * virtual inputs such as BlackHole). Feeds the same 16 kHz PCM worklet.
  */
+import type { AudioSourceRef } from '../../shared/protocol';
+import { inputAudioSource } from '../../shared/audioSource';
+
 export class MicCapture {
   private ctx: AudioContext | null = null;
   private stream: MediaStream | null = null;
@@ -14,10 +17,10 @@ export class MicCapture {
 
   async start(
     deviceId: string | undefined,
-    onPcm: (pcm: ArrayBuffer, captureTs: number) => void,
-    options: { audioProcessing?: boolean } = {},
-  ): Promise<void> {
-    if (this.ctx) return;
+    onPcm: (pcm: ArrayBuffer, captureTs: number, source: AudioSourceRef) => void,
+    options: { audioProcessing?: boolean; sourceKind?: 'input' | 'microphone' } = {},
+  ): Promise<AudioSourceRef> {
+    if (this.ctx) throw new Error('audio input is already being captured');
     const processing = options.audioProcessing ?? true;
     const constraints: MediaStreamConstraints = {
       audio: {
@@ -28,12 +31,21 @@ export class MicCapture {
       },
     };
     const stream = await navigator.mediaDevices.getUserMedia(constraints);
+    const track = stream.getAudioTracks()[0];
+    if (!track) {
+      for (const t of stream.getTracks()) t.stop();
+      throw new Error('input stream has no audio track');
+    }
+    const actualDeviceId = track.getSettings().deviceId ?? deviceId;
+    const inputSource = inputAudioSource(actualDeviceId, track.label);
+    const captureSource: AudioSourceRef =
+      options.sourceKind === 'microphone' ? { ...inputSource, kind: 'microphone' } : inputSource;
 
     const ctx = new AudioContext({ sampleRate: 16000 });
     await ctx.audioWorklet.addModule('pcm-worklet.js');
     const source = ctx.createMediaStreamSource(stream);
     const node = new AudioWorkletNode(ctx, 'pcm-worklet');
-    node.port.onmessage = (e: MessageEvent<ArrayBuffer>) => onPcm(e.data, Date.now());
+    node.port.onmessage = (e: MessageEvent<ArrayBuffer>) => onPcm(e.data, Date.now(), captureSource);
     // route through a muted gain so the node is pulled without echoing the mic
     const mute = ctx.createGain();
     mute.gain.value = 0;
@@ -44,6 +56,7 @@ export class MicCapture {
     this.ctx = ctx;
     this.stream = stream;
     this.node = node;
+    return captureSource;
   }
 
   async stop(): Promise<void> {

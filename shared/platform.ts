@@ -1,8 +1,8 @@
 export type CaptureKind = 'loopback' | 'input';
 
-/** Electron's display-media loopback token is currently Windows-only. */
+/** Electron 41 supports native desktop/system audio on Windows and current macOS. */
 export function captureKindForPlatform(platform: string): CaptureKind {
-  return platform === 'win32' ? 'loopback' : 'input';
+  return platform === 'win32' || platform === 'darwin' ? 'loopback' : 'input';
 }
 
 /** Defaults apply only to newly created settings; saved user choices win. */

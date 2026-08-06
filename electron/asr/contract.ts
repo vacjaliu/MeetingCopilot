@@ -4,6 +4,8 @@
  * WebGPU later). Do not add engine-specific fields here.
  */
 
+import type { AudioSourceRef } from '../../shared/protocol';
+
 export interface WorkerInit {
   type: 'init';
   /** 'local' = Whisper turbo on-device; 'cloud' = OpenAI-compatible ASR API; 'cloud-realtime' = WebSocket streaming ASR */
@@ -25,6 +27,8 @@ export interface WorkerPcm {
   captureTs: number;
   /** which channel this audio belongs to */
   channel: 'them' | 'me';
+  /** capture identity snapshotted into partial/final segments */
+  source?: AudioSourceRef;
 }
 
 export interface WorkerConfig {
@@ -35,6 +39,7 @@ export interface WorkerConfig {
 /** Force-close any open speech segment (capture stop / user request). */
 export interface WorkerFlush {
   type: 'flush';
+  requestId?: string;
 }
 
 export interface WorkerShutdown {
@@ -59,6 +64,7 @@ export interface WorkerSegment {
   text: string;
   lang?: string;
   speaker: 'them' | 'me';
+  source?: AudioSourceRef;
   audioMs: number;
   speechStartTs: number;
   speechEndTs: number;
@@ -71,6 +77,7 @@ export interface WorkerPartial {
   type: 'partial';
   speaker: 'them' | 'me';
   text: string;
+  source?: AudioSourceRef;
 }
 
 export interface WorkerStatus {
@@ -85,9 +92,15 @@ export interface WorkerError {
   fatal: boolean;
 }
 
+export interface WorkerDrained {
+  type: 'drained';
+  requestId: string;
+}
+
 export type WorkerOutMessage =
   | WorkerReady
   | WorkerSegment
   | WorkerPartial
   | WorkerStatus
+  | WorkerDrained
   | WorkerError;

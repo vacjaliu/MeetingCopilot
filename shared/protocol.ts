@@ -10,6 +10,29 @@ export type AsrLanguage = 'auto' | 'chinese' | 'english';
 export type AnswerLang = 'chinese' | 'english';
 /** who is speaking: the other party (system audio) vs the user (microphone) */
 export type Speaker = 'them' | 'me';
+/** Stable, truthful identity attached to every remote-audio ASR segment. */
+export interface AudioSourceRef {
+  kind: 'system' | 'application' | 'input' | 'microphone';
+  /** stable configured input identity (distinct from a device/bundle id) */
+  inputId?: string;
+  id?: string;
+  label?: string;
+}
+export interface AudioInputConfig {
+  id: string;
+  kind: 'system' | 'application' | 'input' | 'microphone';
+  label: string;
+  role: Speaker;
+  enabled: boolean;
+  deviceId?: string;
+  appBundleId?: string;
+  appName?: string;
+}
+export interface CaptureAppInfo {
+  bundleId: string;
+  name: string;
+  pid: number;
+}
 /** answer-body font size (right pane only) */
 export type FontScale = 'small' | 'medium' | 'large';
 /** UI theme; 'system' follows prefers-color-scheme */
@@ -18,8 +41,52 @@ export type ThemeMode = 'dark' | 'light' | 'system';
 export type UiLang = 'zh' | 'en';
 /** model provider: existing OpenAI-compatible API vs the user's local Codex login */
 export type AnswerProvider = 'api' | 'codex';
+export type SceneMode = 'interview' | 'meeting' | 'custom';
 /** per-session material slots: resume vs job description */
 export type KbSlot = 'resume' | 'jd';
+
+export interface RecordingSettings {
+  /** begin a local archive automatically whenever listening starts */
+  enabled: boolean;
+  /** legacy migration input; microphone capture now lives in audio.inputs[] */
+  captureMicrophone?: boolean;
+  /** empty = ~/Documents/MeetingCopilot Recordings */
+  directory?: string;
+  codexHook?: {
+    enabled: boolean;
+    prompt: string;
+  };
+}
+
+export interface RecordingInfo {
+  runId: string;
+  dir: string;
+  startedAt: number;
+  endedAt?: number;
+  status: 'recording' | 'paused' | 'stopped' | 'recovered' | 'failed';
+  warnings: string[];
+}
+
+export interface RecordingHookRequest {
+  recording: RecordingInfo;
+  sessionId: string;
+  sessionName: string;
+  codexThreadId?: string;
+  resume?: string;
+  jd?: string;
+}
+
+export interface RecordingHookResult {
+  runId: string;
+  status: 'succeeded' | 'failed' | 'skipped';
+  threadId?: string;
+  text?: string;
+  error?: string;
+}
+
+export type RecordingEvent =
+  | { kind: 'started' | 'paused' | 'resumed' | 'stopped' | 'recovered'; info: RecordingInfo }
+  | { kind: 'warning' | 'error'; message: string; info?: RecordingInfo };
 
 export interface SettingsFile {
   version: 1;
@@ -30,8 +97,11 @@ export interface SettingsFile {
     model: string;
     /** reply language for AI answers (R: 模式选择); default chinese */
     answerLang: AnswerLang;
-    /** answer with the vision/multimodal provider instead of the text model */
+    /** legacy migration input; ordinary answers now always use the multimodal route */
     answerWithVision?: boolean;
+    /** user-owned scenario instruction shared by normal and screenshot Q&A */
+    systemPrompt?: string;
+    scene?: SceneMode;
     /** encrypted-at-rest (safeStorage, base64); never exposed raw to renderer */
     apiKeyEnc?: string;
     codex?: {
@@ -89,15 +159,22 @@ export interface SettingsFile {
     theme: ThemeMode;
     /** UI display language; absent = follow OS locale (zh → zh, else en) */
     lang?: UiLang;
+    showHud?: boolean;
   };
   audio: {
+    inputs?: AudioInputConfig[];
+    /** native system/application audio where supported, otherwise an input device */
+    themSource?: 'system' | 'application' | 'input';
+    themAppBundleId?: string;
+    themAppName?: string;
     /** input used for the other-party channel on platforms without loopback */
     themDeviceId?: string;
     /** also capture the microphone (dual-channel transcription: 对方 + 我) */
-    micEnabled: boolean;
+    micEnabled?: boolean;
     /** chosen mic device id ('' / undefined = system default) */
     micDeviceId?: string;
   };
+  recording: RecordingSettings;
 }
 
 /** What the renderer is allowed to see (no secrets). */
@@ -108,7 +185,8 @@ export interface PublicSettings {
     baseUrl: string;
     model: string;
     answerLang: AnswerLang;
-    answerWithVision: boolean;
+    systemPrompt: string;
+    scene: SceneMode;
     apiKeySet: boolean;
     codex: { cwd: string; reuseThread: boolean };
   };
@@ -131,8 +209,12 @@ export interface PublicSettings {
     fontScale: FontScale;
     theme: ThemeMode;
     lang: UiLang;
+    showHud: boolean;
   };
-  audio: { themDeviceId?: string; micEnabled: boolean; micDeviceId?: string };
+  audio: {
+    inputs: AudioInputConfig[];
+  };
+  recording: RecordingSettings & { defaultDirectory: string };
 }
 
 /** Renderer -> main settings update. Plaintext apiKey in transit only. */
@@ -142,7 +224,8 @@ export interface SettingsPatch {
     baseUrl?: string;
     model?: string;
     answerLang?: AnswerLang;
-    answerWithVision?: boolean;
+    systemPrompt?: string;
+    scene?: SceneMode;
     apiKey?: string;
     codex?: { cwd?: string; reuseThread?: boolean };
   };
@@ -162,8 +245,18 @@ export interface SettingsPatch {
     fontScale?: FontScale;
     theme?: ThemeMode;
     lang?: UiLang;
+    showHud?: boolean;
   };
-  audio?: { themDeviceId?: string; micEnabled?: boolean; micDeviceId?: string };
+  audio?: {
+    inputs?: AudioInputConfig[];
+    themSource?: 'system' | 'application' | 'input';
+    themAppBundleId?: string;
+    themAppName?: string;
+    themDeviceId?: string;
+    micEnabled?: boolean;
+    micDeviceId?: string;
+  };
+  recording?: Partial<RecordingSettings>;
 }
 
 // ---------- ASR events (main -> renderer) ----------
@@ -185,6 +278,7 @@ export interface AsrSegmentEvent {
   text: string;
   lang?: string;
   speaker: Speaker;
+  source?: AudioSourceRef;
   audioMs: number;
   timings: SegmentTimings;
 }
@@ -214,6 +308,7 @@ export interface AsrPartialEvent {
   kind: 'partial';
   speaker: Speaker;
   text: string;
+  source?: AudioSourceRef;
 }
 
 export type AsrEvent =
@@ -227,11 +322,13 @@ export type AsrEvent =
 
 export interface StoredTurn {
   id: string;
-  kind: 'segment' | 'continuous' | 'free' | 'translate' | 'vision';
+  kind: 'segment' | 'continuous' | 'free' | 'translate' | 'vision' | 'hook';
   label: string;
   text: string;
   status: 'streaming' | 'done' | 'error';
   error?: string;
+  speaker?: Speaker;
+  source?: AudioSourceRef;
 }
 
 export interface StoredSession {
@@ -309,13 +406,38 @@ export type LlmEvent =
 // ---------- IPC channel names ----------
 
 export const IPC = {
-  /** renderer -> main, fire and forget: (ArrayBuffer pcmF32, captureTs, Speaker) */
+  /** renderer -> main, fire and forget: (ArrayBuffer pcmF32, captureTs, Speaker, AudioSourceRef?) */
   capturePcm: 'capture:pcm',
   /** invoke: (text) => string — cheap one-shot translation to Chinese (inline, off-session) */
   translateText: 'llm:translate',
   /** renderer -> main: capture lifecycle */
   captureStarted: 'capture:started',
+  /** invoke: flush ASR and wait for final results up to a bounded timeout */
   captureStopped: 'capture:stopped',
+  /** invoke: ({sessionId,sessionName}) => RecordingInfo|null */
+  recordingStart: 'recording:start',
+  /** invoke: () => RecordingInfo|null */
+  recordingPause: 'recording:pause',
+  /** invoke: () => RecordingInfo|null */
+  recordingResume: 'recording:resume',
+  /** invoke: ({error?}) => RecordingInfo|null */
+  recordingStop: 'recording:stop',
+  /** invoke: RecordingHookRequest => RecordingHookResult */
+  recordingHookRun: 'recording:hook-run',
+  /** send: (message) — persist a non-fatal capture warning in the manifest */
+  recordingWarn: 'recording:warn',
+  /** invoke: () => string|null — choose the archive root directory */
+  recordingPickDir: 'recording:pick-dir',
+  /** invoke: (directory?) => string — open archive root/current run in Finder */
+  recordingOpenDir: 'recording:open-dir',
+  /** main -> renderer: RecordingEvent */
+  recordingEvent: 'recording:event',
+  /** invoke: () => CaptureAppInfo[] — currently running macOS apps available for audio capture */
+  audioAppsList: 'audio:apps-list',
+  /** invoke: ({bundleId,name}) => AudioSourceRef — start app-isolated native audio */
+  appAudioStart: 'audio:app-start',
+  /** invoke: () => void — stop app-isolated native audio */
+  appAudioStop: 'audio:app-stop',
   /** main -> renderer: AsrEvent */
   asrEvent: 'asr:event',
   /** invoke: () => {ready, status} — pull the last ready/status AsrEvents.

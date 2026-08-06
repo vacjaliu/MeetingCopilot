@@ -9,8 +9,9 @@
  */
 import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync } from 'fs';
 import { dirname } from 'path';
-import type { PublicSettings, SettingsFile, SettingsPatch, UiLang } from '../shared/protocol';
-import { defaultHotkeysForPlatform } from '../shared/platform';
+import type { AudioInputConfig, PublicSettings, SettingsFile, SettingsPatch, UiLang } from '../shared/protocol';
+import { captureKindForPlatform, defaultHotkeysForPlatform } from '../shared/platform';
+import { inferSceneMode, INTERVIEW_SYSTEM_PROMPT } from '../shared/promptPresets';
 
 export interface SecretCipher {
   available(): boolean;
@@ -28,6 +29,88 @@ export const plainCipher: SecretCipher = {
     b64.startsWith('plain:') ? Buffer.from(b64.slice(6), 'base64').toString('utf8') : '',
 };
 
+export function defaultAudioInputs(platform: string = process.platform): AudioInputConfig[] {
+  const nativeSystem = captureKindForPlatform(platform) === 'loopback';
+  return [
+    {
+      id: nativeSystem ? 'system-default' : 'remote-input-default',
+      kind: nativeSystem ? 'system' : 'input',
+      label: '对方',
+      role: 'them',
+      enabled: true,
+    },
+    {
+      id: 'microphone-default',
+      kind: 'microphone',
+      label: '我',
+      role: 'me',
+      enabled: true,
+    },
+  ];
+}
+
+function cleanInputId(value: string, fallback: string): string {
+  const cleaned = value.trim().replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '');
+  return cleaned || fallback;
+}
+
+export function sanitizeAudioInputs(inputs: AudioInputConfig[]): AudioInputConfig[] {
+  const seen = new Set<string>();
+  const out: AudioInputConfig[] = [];
+  for (const [index, item] of inputs.entries()) {
+    if (!item || !['system', 'application', 'input', 'microphone'].includes(item.kind)) continue;
+    let id = cleanInputId(String(item.id ?? ''), `audio-${index + 1}`);
+    while (seen.has(id)) id = `${id}-${index + 1}`;
+    seen.add(id);
+    out.push({
+      id,
+      kind: item.kind,
+      label: String(item.label ?? '').trim() || (item.role === 'me' ? '我' : '对方'),
+      role: item.role === 'me' ? 'me' : 'them',
+      enabled: item.enabled !== false,
+      ...(item.deviceId ? { deviceId: item.deviceId } : {}),
+      ...(item.appBundleId ? { appBundleId: item.appBundleId } : {}),
+      ...(item.appName ? { appName: item.appName } : {}),
+    });
+  }
+  return out;
+}
+
+function migrateAudioInputs(
+  raw: Partial<SettingsFile>,
+  defaults: AudioInputConfig[],
+): AudioInputConfig[] {
+  if (raw.audio?.inputs?.length) return sanitizeAudioInputs(raw.audio.inputs);
+  if (!raw.audio) return sanitizeAudioInputs(defaults);
+  const kind = raw.audio.themSource ?? (raw.audio.themDeviceId ? 'input' : defaults[0]?.kind ?? 'system');
+  const remote: AudioInputConfig = {
+    id:
+      kind === 'application'
+        ? `application-${cleanInputId(raw.audio.themAppBundleId ?? '', 'selected')}`
+        : kind === 'input'
+          ? `remote-input-${cleanInputId(raw.audio.themDeviceId ?? '', 'default')}`
+          : 'system-default',
+    kind,
+    label: raw.audio.themAppName?.trim() || '对方',
+    role: 'them',
+    enabled: true,
+    ...(raw.audio.themDeviceId ? { deviceId: raw.audio.themDeviceId } : {}),
+    ...(raw.audio.themAppBundleId ? { appBundleId: raw.audio.themAppBundleId } : {}),
+    ...(raw.audio.themAppName ? { appName: raw.audio.themAppName } : {}),
+  };
+  const microphone: AudioInputConfig = {
+    id: raw.audio.micDeviceId
+      ? `microphone-${cleanInputId(raw.audio.micDeviceId, 'default')}`
+      : 'microphone-default',
+    kind: 'microphone',
+    label: '我',
+    role: 'me',
+    enabled: true,
+    ...(raw.audio.micDeviceId ? { deviceId: raw.audio.micDeviceId } : {}),
+  };
+  return sanitizeAudioInputs([remote, microphone]);
+}
+
 export function defaultSettings(platform: string = process.platform): SettingsFile {
   const hotkeys = defaultHotkeysForPlatform(platform);
   return {
@@ -40,7 +123,8 @@ export function defaultSettings(platform: string = process.platform): SettingsFi
       // — too slow for a live copilot (measured 2026-07-09).
       model: 'deepseek-chat',
       answerLang: 'chinese',
-      answerWithVision: false,
+      systemPrompt: INTERVIEW_SYSTEM_PROMPT,
+      scene: 'interview',
       codex: { cwd: '', reuseThread: true },
     },
     vision: { provider: 'api' },
@@ -61,9 +145,15 @@ export function defaultSettings(platform: string = process.platform): SettingsFi
       // medium = 16px answer body (was 13px) — readable at a glance mid-interview
       fontScale: 'medium',
       theme: 'dark',
+      showHud: true,
     },
     audio: {
-      micEnabled: false,
+      inputs: defaultAudioInputs(platform),
+    },
+    recording: {
+      enabled: true,
+      directory: '',
+      codexHook: { enabled: false, prompt: '' },
     },
   };
 }
@@ -91,6 +181,7 @@ export class SettingsStore {
         llm: {
           ...defaults.llm,
           ...raw.llm,
+          scene: raw.llm?.scene ?? inferSceneMode(raw.llm?.systemPrompt),
           codex: { ...defaults.llm.codex, ...raw.llm?.codex },
         },
         vision: { ...defaults.vision, ...raw.vision },
@@ -102,7 +193,12 @@ export class SettingsStore {
           localRealtime: { ...defaults.asr.localRealtime, ...raw.asr?.localRealtime },
         },
         ui: { ...defaults.ui, ...raw.ui },
-        audio: { ...defaults.audio, ...raw.audio },
+        audio: { ...defaults.audio, ...raw.audio, inputs: migrateAudioInputs(raw, defaults.audio.inputs ?? []) },
+        recording: {
+          ...defaults.recording,
+          ...raw.recording,
+          codexHook: { ...defaults.recording.codexHook!, ...raw.recording?.codexHook },
+        },
       };
     } catch (e) {
       console.warn('[settings] failed to load, using defaults:', (e as Error).message);
@@ -165,7 +261,21 @@ export class SettingsStore {
       if (ui.opacity !== undefined) ui.opacity = clampOpacity(ui.opacity);
       Object.assign(this.data.ui, ui);
     }
-    if (patch.audio) Object.assign(this.data.audio, stripUndefined(patch.audio));
+    if (patch.audio) {
+      const { inputs, ...legacy } = patch.audio;
+      Object.assign(this.data.audio, stripUndefined(legacy));
+      if (inputs) this.data.audio.inputs = sanitizeAudioInputs(inputs);
+    }
+    if (patch.recording) {
+      const { codexHook, ...rest } = patch.recording;
+      Object.assign(this.data.recording, stripUndefined(rest));
+      if (codexHook) {
+        this.data.recording.codexHook = {
+          ...(this.data.recording.codexHook ?? { enabled: false, prompt: '' }),
+          ...stripUndefined(codexHook),
+        };
+      }
+    }
     this.save();
   }
 
@@ -178,7 +288,8 @@ export class SettingsStore {
         baseUrl: d.llm.baseUrl,
         model: d.llm.model,
         answerLang: d.llm.answerLang,
-        answerWithVision: !!d.llm.answerWithVision,
+        systemPrompt: d.llm.systemPrompt?.trim() || INTERVIEW_SYSTEM_PROMPT,
+        scene: d.llm.scene ?? inferSceneMode(d.llm.systemPrompt),
         apiKeySet: !!d.llm.apiKeyEnc,
         codex: {
           cwd: d.llm.codex?.cwd ?? '',
@@ -210,11 +321,12 @@ export class SettingsStore {
       },
       // knowledge lives in a separate file; main fills the real char count
       knowledge: { chars: 0 },
-      ui: { ...d.ui, lang: d.ui.lang ?? this.fallbackUiLang },
-      audio: {
-        themDeviceId: d.audio.themDeviceId,
-        micEnabled: d.audio.micEnabled,
-        micDeviceId: d.audio.micDeviceId,
+      ui: { ...d.ui, lang: d.ui.lang ?? this.fallbackUiLang, showHud: d.ui.showHud ?? true },
+      audio: { inputs: sanitizeAudioInputs(d.audio.inputs ?? defaultAudioInputs()) },
+      recording: {
+        ...d.recording,
+        codexHook: { enabled: false, prompt: '', ...d.recording.codexHook },
+        defaultDirectory: '',
       },
     };
   }

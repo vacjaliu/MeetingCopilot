@@ -30,8 +30,9 @@ Live transcription of the other side · first-person teleprompter answers · cap
 
 ## Features
 
-- 🎧 **Hears the other side directly — no meeting bot.** Windows captures system loopback audio. macOS uses a selectable audio input (choose a virtual device such as BlackHole for meeting/system audio). An independent microphone channel transcribes your own voice separately.
+- 🎧 **Hears the other side directly — no meeting bot.** Windows captures system loopback audio. On macOS you can capture the full system mix or isolate one running app (Chrome, QQ, Zoom, and so on) with the bundled local ScreenCaptureKit helper; BlackHole remains an input-device fallback. An independent microphone channel transcribes your own voice separately.
 - ⚡ **Streaming ASR with 4 switchable backends** — local FunASR streaming (default: free, private; the Python sidecar is auto-spawned and reaped by the app), local Whisper turbo (offline fallback, DirectML GPU), Alibaba Cloud `fun-asr-realtime` (word-by-word cloud streaming), MiMo per-segment. Live gray partial subtitles appear while speech is still in progress.
+- 💾 **Crash-tolerant audio + timecoded transcript archives** — Start records separate aligned 16 kHz tracks for the other party and your microphone by default, while continuously checkpointing JSONL, Markdown, and live partials. Interrupted WAV headers are repaired and marked recovered on the next launch.
 - 🌍 **Bilingual (zh / en) out of the box** — the ASR detects Chinese↔English switches automatically mid-meeting, with no settings to touch; one click on the answer-language toggle (`A:EN`) and the teleprompter output flips to English too. Built for English interviews and code-switching conversations.
 - 🌐 **Fully English or Chinese interface** — every label, tooltip, dialog and status message is available in both languages. Switch under *Settings → Appearance → UI Language*; first launch follows your OS language automatically. UI language and answer language are independent, so you can run an English UI while reading Chinese answers, or vice versa.
 - 🧠 **First-person teleprompter answers** — bring your own key, any OpenAI-compatible LLM (DeepSeek recommended). Answers are written to be read aloud verbatim: conclusion first, then 2-3 short points; STAR for behavioral questions; idea → key points → complexity for technical ones. Never invents experience beyond your resume.
@@ -88,6 +89,8 @@ First run:
 3. Press **▶ Start** — everything the other side says appears on the left. Click **⚡Ans** on any bubble, or enable **Auto** so questions are answered automatically.
 4. Import your resume / JD via **📄 / 📋** so answers are grounded in your real experience.
 
+Archives default to `~/Documents/MeetingCopilot Recordings/YYYY-MM-DD/time_session/`. Configure multiple labeled system, application, microphone, or input-device sources under **Settings → Audio inputs**. Each enabled source gets an independent aligned WAV under `audio/`; transcripts, source metadata, pause ranges, and track status are stored in `transcript.jsonl`, `transcript.md`, `live.json`, and `manifest.json`.
+
 > 🇨🇳 If npm / Electron downloads are slow in China, create a `.npmrc` containing
 > `registry=https://registry.npmmirror.com` and
 > `electron_mirror=https://npmmirror.com/mirrors/electron/`.
@@ -100,7 +103,7 @@ each OS has its own guide under its own directory:
 | Platform | Audio capture | Stealth | Guide |
 |---|---|---|---|
 | 🪟 **Windows 10 / 11** | system loopback — zero config | window excluded from captures | **[docs/windows/SETUP.md](docs/windows/SETUP.md)** |
-| 🍎 **macOS 14+ (Apple silicon)** | input device + [BlackHole](https://github.com/ExistentialAudio/BlackHole) routing | best-effort (ScreenCaptureKit may capture) | **[docs/macos/SETUP.md](docs/macos/SETUP.md)** |
+| 🍎 **macOS 14+ (Apple silicon)** | full-system or per-app native capture; BlackHole fallback | best-effort (ScreenCaptureKit may capture) | **[docs/macos/SETUP.md](docs/macos/SETUP.md)** |
 
 ## ASR Backends
 
@@ -149,8 +152,9 @@ Architecture in one line: Electron main process (window / stealth / IPC / LLM ro
 ## Privacy
 
 - API keys are encrypted at rest with Electron `safeStorage` (Windows DPAPI / macOS Keychain) and never reach the renderer process.
-- All data (settings / sessions / materials) lives under Electron's per-user `userData` directory (`%APPDATA%/MeetingCopilot/` on Windows and `~/Library/Application Support/MeetingCopilot/` on macOS). No telemetry, no accounts, no server.
+- Settings, sessions and materials live under Electron's per-user `userData` directory. Recordings and transcripts default to `~/Documents/MeetingCopilot Recordings/` and can be redirected in Settings. No telemetry, no accounts, no hosted server.
 - With the local ASR backends, audio never leaves your machine; with BYOK LLMs, transcripts go only to the provider you configured.
+- Record only with the required participant consent and in accordance with applicable law, meeting policy, and organizational retention rules.
 
 ## Disclaimer
 
