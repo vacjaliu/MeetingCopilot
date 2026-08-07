@@ -44,6 +44,7 @@ export function TranscriptPanel({
   const [stick, setStick] = useState(true);
   const [sel, setSel] = useState<SelPopup | null>(null);
   const [editingId, setEditingId] = useState<number | null>(null);
+  const [editingWidth, setEditingWidth] = useState<number | null>(null);
   const [editDraft, setEditDraft] = useState('');
   const [annotatingId, setAnnotatingId] = useState<number | null>(null);
   const [annotationDraft, setAnnotationDraft] = useState('');
@@ -121,7 +122,8 @@ export function TranscriptPanel({
               <div
                 key={s.id}
                 data-segment-id={s.id}
-                className={`bubble ${me ? 'bubble-me' : 'bubble-them'}`}
+                className={`bubble ${me ? 'bubble-me' : 'bubble-them'}${editingId === s.id ? ' bubble-editing' : ''}`}
+                style={editingId === s.id && editingWidth !== null ? { width: editingWidth } : undefined}
                 title={t.transcript.bubbleTitle}
                 onClick={() => {
                   if (editingId !== s.id && annotatingId !== s.id && !window.getSelection()?.toString().trim()) {
@@ -141,8 +143,10 @@ export function TranscriptPanel({
                         if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && editDraft.trim()) {
                           onEdit(s, editDraft);
                           setEditingId(null);
+                          setEditingWidth(null);
                         } else if (event.key === 'Escape') {
                           setEditingId(null);
+                          setEditingWidth(null);
                         }
                       }}
                     />
@@ -151,8 +155,12 @@ export function TranscriptPanel({
                         if (!editDraft.trim()) return;
                         onEdit(s, editDraft);
                         setEditingId(null);
+                        setEditingWidth(null);
                       }}>{t.transcript.save}</button>
-                      <button className="btn btn-sm" onClick={() => setEditingId(null)}>{t.transcript.cancel}</button>
+                      <button className="btn btn-sm" onClick={() => {
+                        setEditingId(null);
+                        setEditingWidth(null);
+                      }}>{t.transcript.cancel}</button>
                     </div>
                   </div>
                 ) : (
@@ -215,7 +223,9 @@ export function TranscriptPanel({
                     title={t.transcript.editTitle}
                     onClick={(event) => {
                       event.stopPropagation();
+                      const bubble = event.currentTarget.closest<HTMLElement>('.bubble');
                       setAnnotatingId(null);
+                      setEditingWidth(bubble?.getBoundingClientRect().width ?? null);
                       setEditingId(s.id);
                       setEditDraft(s.text);
                     }}
@@ -228,6 +238,7 @@ export function TranscriptPanel({
                     onClick={(event) => {
                       event.stopPropagation();
                       setEditingId(null);
+                      setEditingWidth(null);
                       setAnnotatingId(s.id);
                       setAnnotationDraft('');
                     }}

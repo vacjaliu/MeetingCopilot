@@ -589,6 +589,12 @@ body {
   user-select: text;
 }
 
+.bubble-editing {
+  /* The normal bubble is content-sized. Keep that measured width when its
+   * text is temporarily replaced by the editor. */
+  flex-shrink: 0;
+}
+
 .bubble-editor {
   display: flex;
   flex-direction: column;
