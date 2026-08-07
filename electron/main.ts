@@ -109,6 +109,8 @@ function bootstrap(): void {
   const appAudioCaptures = new Map<string, AppAudioCaptureHost>();
   const sidecar = new FunasrSidecar();
   const codex = new CodexAppServerClient();
+  let quitting = false;
+  let localAsrRecovery: Promise<void> | null = null;
 
   /** main-process strings in the current UI language */
   const T = () => mainStrings(settings.data.ui.lang, osLang);
@@ -192,6 +194,29 @@ function bootstrap(): void {
       await sidecar.stop(); // switched away from local — reclaim its RAM/VRAM
     }
     asr.start(opts);
+  }
+
+  /** A stuck local model cannot be cancelled safely inside its torch thread.
+   * Restart the worker + owned sidecar when either watchdog reports a stall. */
+  function recoverLocalAsr(message: string): void {
+    if (
+      quitting ||
+      settings.data.asr.backend !== 'local-realtime' ||
+      !/(INFERENCE_TIMEOUT|RESULT_STALL_TIMEOUT|TASK_START_TIMEOUT)/.test(message) ||
+      localAsrRecovery
+    ) {
+      return;
+    }
+    console.warn(`[asr] recovering local realtime engine after: ${message}`);
+    localAsrRecovery = (async () => {
+      await asr.stop();
+      await sidecar.stop();
+      if (!quitting) await startAsr();
+    })()
+      .catch((error) => console.error(`[asr] local recovery failed: ${(error as Error).message}`))
+      .finally(() => {
+        localAsrRecovery = null;
+      });
   }
 
   const safeCipher: SecretCipher = {
@@ -1073,6 +1098,7 @@ function bootstrap(): void {
         }
       } else if (ev.kind === 'error') {
         console.error(`[asr] error (fatal=${ev.fatal}): ${ev.message}`);
+        recoverLocalAsr(ev.message);
       } else if (ev.kind === 'status') {
         console.log(`[asr] status=${ev.state} queued=${ev.queuedSegments}`);
       }
@@ -1090,6 +1116,7 @@ function bootstrap(): void {
   });
 
   app.on('before-quit', () => {
+    quitting = true;
     globalShortcut.unregisterAll();
     void asr.stop();
     void sidecar.stop();

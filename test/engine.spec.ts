@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { halfToFloat, isJunkTranscript } from '../electron/asr/engine';
+import { halfToFloat, hasDegenerateRepetition, isJunkTranscript } from '../electron/asr/engine';
 
 describe('halfToFloat', () => {
   it('decodes common fp16 bit patterns', () => {
@@ -40,6 +40,14 @@ describe('isJunkTranscript', () => {
     expect(isJunkTranscript('Thank you for watching!')).toBe(true);
     expect(isJunkTranscript('Please like and subscribe')).toBe(true);
     expect(isJunkTranscript('Subtitles by the community')).toBe(true);
+  });
+
+  it('filters dominant decoder repetition without dropping normal emphasis', () => {
+    const phrase = '啊包括实践系统';
+    expect(hasDegenerateRepetition(phrase.repeat(30) + '。')).toBe(true);
+    expect(isJunkTranscript(phrase.repeat(30) + '。')).toBe(true);
+    expect(hasDegenerateRepetition('对对对，这个方案可以继续推进')).toBe(false);
+    expect(isJunkTranscript('测试测试测试测试之后，我们还讨论了预算、排期、风险和验收标准。')).toBe(false);
   });
 
   it('keeps real speech', () => {

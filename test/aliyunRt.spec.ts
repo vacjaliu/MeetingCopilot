@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { f32ToPcm16, languageHints, parseServerEvent } from '../electron/asr/aliyunRealtimeEngine';
+import { WebSocketServer } from 'ws';
+import {
+  AliyunRealtimeEngine,
+  f32ToPcm16,
+  languageHints,
+  parseServerEvent,
+  streamWatchdogReason,
+} from '../electron/asr/aliyunRealtimeEngine';
 
 describe('f32ToPcm16', () => {
   it('converts and clamps float32 to int16 LE', () => {
@@ -57,5 +64,54 @@ describe('parseServerEvent', () => {
   it('returns null on garbage', () => {
     expect(parseServerEvent('not json')).toBeNull();
     expect(parseServerEvent('42')).toBeNull();
+  });
+});
+
+describe('streamWatchdogReason', () => {
+  it('detects a task that never starts', () => {
+    expect(
+      streamWatchdogReason(
+        { taskSentAt: 1_000, started: false, lastProgressAt: 0, lastAudioAt: 0 },
+        17_001,
+      ),
+    ).toContain('TASK_START_TIMEOUT');
+  });
+
+  it('detects a result stall only while audio is still arriving', () => {
+    const stalled = { taskSentAt: 1_000, started: true, lastProgressAt: 2_000, lastAudioAt: 49_000 };
+    expect(streamWatchdogReason(stalled, 50_000)).toContain('RESULT_STALL_TIMEOUT');
+    expect(streamWatchdogReason({ ...stalled, lastAudioAt: 40_000 }, 50_000)).toBeNull();
+  });
+
+  it('surfaces an unexpected socket close so the worker can reconnect', async () => {
+    const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+    await new Promise<void>((resolve) => server.once('listening', resolve));
+    const address = server.address();
+    if (typeof address === 'string' || !address) throw new Error('missing test server address');
+
+    server.on('connection', (socket) => {
+      socket.once('message', (raw) => {
+        const request = JSON.parse(raw.toString());
+        socket.send(JSON.stringify({ header: { event: 'task-started', task_id: request.header.task_id } }));
+        socket.close(1011, 'test disconnect');
+      });
+    });
+
+    const engine = await AliyunRealtimeEngine.load({
+      baseUrl: `ws://127.0.0.1:${address.port}`,
+      model: 'test',
+      apiKey: '',
+    });
+    const error = new Promise<string>((resolve) => {
+      const session = engine.openSession({
+        onPartial: () => undefined,
+        onSentence: () => undefined,
+        onError: resolve,
+      });
+      session.push(new Float32Array(1600));
+    });
+
+    await expect(error).resolves.toContain('ws closed unexpectedly (1011: test disconnect)');
+    await new Promise<void>((resolve) => server.close(() => resolve()));
   });
 });

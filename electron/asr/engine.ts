@@ -311,10 +311,34 @@ export class WhisperEngine implements AsrEngine {
 const HALLUCINATION_RE =
   /^(谢谢(观看|大家|收看)|请(不吝)?点赞|订阅|转发|打赏|字幕由.*(提供|制作)|字幕提供|(明镜|点点)栏目|thank you( so much)? for watching|thanks for watching|please (like and )?subscribe|subtitles? by)/i;
 
+/** Detect a decoder stuck on one adjacent phrase. Require a long, dominant
+ * run so ordinary emphasis such as “对对对” remains valid speech. */
+export function hasDegenerateRepetition(text: string): boolean {
+  const value = text.trim();
+  if (value.length < 24) return false;
+  const maxUnit = Math.min(64, Math.floor(value.length / 4));
+  for (let start = 0; start < value.length; start++) {
+    for (let unitLen = 1; unitLen <= maxUnit && start + unitLen <= value.length; unitLen++) {
+      const unit = value.slice(start, start + unitLen);
+      let count = 1;
+      let cursor = start + unitLen;
+      while (value.startsWith(unit, cursor)) {
+        count++;
+        cursor += unitLen;
+      }
+      const span = count * unitLen;
+      const minCount = unitLen === 1 ? 12 : 4;
+      if (count >= minCount && span >= 24 && span / value.length >= 0.6) return true;
+    }
+  }
+  return false;
+}
+
 export function isJunkTranscript(text: string): boolean {
   const t = text.trim();
   if (!t) return true;
   if (/^[\s.。,，!！?？~〜\-–—·]*$/.test(t)) return true;
   if (HALLUCINATION_RE.test(t.replace(/^[\s"'“”]+/, ''))) return true;
+  if (hasDegenerateRepetition(t)) return true;
   return false;
 }

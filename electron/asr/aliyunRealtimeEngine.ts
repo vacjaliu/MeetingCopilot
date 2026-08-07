@@ -72,6 +72,32 @@ export function parseServerEvent(data: string): ServerEvent | null {
 }
 
 const FINISH_TIMEOUT_MS = 5000;
+const TASK_START_TIMEOUT_MS = 15_000;
+const RESULT_STALL_TIMEOUT_MS = 45_000;
+const RECENT_AUDIO_MS = 5_000;
+
+export interface StreamWatchdogState {
+  taskSentAt: number;
+  started: boolean;
+  lastProgressAt: number;
+  lastAudioAt: number;
+}
+
+/** Pure watchdog decision used by the live session and regression tests. */
+export function streamWatchdogReason(state: StreamWatchdogState, now = Date.now()): string | null {
+  if (state.taskSentAt > 0 && !state.started && now - state.taskSentAt > TASK_START_TIMEOUT_MS) {
+    return 'TASK_START_TIMEOUT: ASR service did not start the task';
+  }
+  if (
+    state.started &&
+    state.lastAudioAt > 0 &&
+    now - state.lastAudioAt < RECENT_AUDIO_MS &&
+    now - state.lastProgressAt > RESULT_STALL_TIMEOUT_MS
+  ) {
+    return 'RESULT_STALL_TIMEOUT: ASR service stopped producing results';
+  }
+  return null;
+}
 
 class AliyunRtSession implements StreamingSession {
   private ws: WebSocket;
@@ -80,6 +106,10 @@ class AliyunRtSession implements StreamingSession {
   private dead = false;
   private pending: Buffer[] = [];
   private finishResolve: (() => void) | null = null;
+  private taskSentAt = 0;
+  private lastProgressAt = 0;
+  private lastAudioAt = 0;
+  private readonly watchdog: NodeJS.Timeout;
 
   constructor(
     cfg: CloudAsrConfig,
@@ -91,6 +121,16 @@ class AliyunRtSession implements StreamingSession {
       headers: cfg.apiKey ? { Authorization: `Bearer ${cfg.apiKey}` } : {},
       handshakeTimeout: 10_000,
     });
+    this.watchdog = setInterval(() => {
+      const reason = streamWatchdogReason({
+        taskSentAt: this.taskSentAt,
+        started: this.started,
+        lastProgressAt: this.lastProgressAt,
+        lastAudioAt: this.lastAudioAt,
+      });
+      if (reason) this.fail(reason);
+    }, 2_000);
+    this.watchdog.unref?.();
 
     this.ws.on('open', () => {
       const hints = languageHints(language);
@@ -109,6 +149,7 @@ class AliyunRtSession implements StreamingSession {
           input: {},
         },
       };
+      this.taskSentAt = Date.now();
       this.ws.send(JSON.stringify(runTask));
     });
 
@@ -119,9 +160,11 @@ class AliyunRtSession implements StreamingSession {
       if (!kind) return;
       if (kind === 'task-started') {
         this.started = true;
+        this.lastProgressAt = Date.now();
         for (const b of this.pending) this.ws.send(b);
         this.pending = [];
       } else if (kind === 'result-generated') {
+        this.lastProgressAt = Date.now();
         const s = ev!.payload?.output?.sentence;
         if (!s || s.heartbeat) return;
         const text = (s.text ?? '').trim();
@@ -132,6 +175,8 @@ class AliyunRtSession implements StreamingSession {
           this.cb.onPartial(text);
         }
       } else if (kind === 'task-finished') {
+        this.dead = true;
+        clearInterval(this.watchdog);
         this.settleFinish();
         this.ws.close();
       } else if (kind === 'task-failed') {
@@ -141,15 +186,22 @@ class AliyunRtSession implements StreamingSession {
     });
 
     this.ws.on('error', (e) => this.fail(`ws error: ${e.message}`));
-    this.ws.on('close', () => {
-      // close without task-finished while we still expect results = failure
-      if (!this.dead && this.finishResolve) this.settleFinish();
+    this.ws.on('close', (code, reason) => {
+      clearInterval(this.watchdog);
+      // An unsolicited close used to leave the worker holding a dead session:
+      // every later PCM frame was buffered forever and recognition appeared
+      // permanently stuck. Surface it so the worker reopens on the next frame.
+      if (!this.dead) {
+        const detail = reason.toString().trim();
+        this.fail(`ws closed unexpectedly (${code}${detail ? `: ${detail}` : ''})`);
+      }
     });
   }
 
   private fail(message: string): void {
     if (this.dead) return;
     this.dead = true;
+    clearInterval(this.watchdog);
     this.settleFinish();
     try {
       this.ws.terminate();
@@ -167,6 +219,7 @@ class AliyunRtSession implements StreamingSession {
 
   push(pcm: Float32Array): void {
     if (this.dead || pcm.length === 0) return;
+    this.lastAudioAt = Date.now();
     const buf = f32ToPcm16(pcm);
     if (this.started && this.ws.readyState === WebSocket.OPEN) this.ws.send(buf);
     else this.pending.push(buf);
@@ -175,6 +228,7 @@ class AliyunRtSession implements StreamingSession {
   async close(): Promise<void> {
     if (this.dead) return;
     this.dead = true;
+    clearInterval(this.watchdog);
     if (this.ws.readyState !== WebSocket.OPEN || !this.started) {
       // never got going — just tear down
       try {

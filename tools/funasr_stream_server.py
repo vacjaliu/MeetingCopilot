@@ -34,6 +34,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 from funasr_device import run_with_device_fallback
+from funasr_safety import collapse_degenerate_repetition, merge_stream_text
 
 logging.basicConfig(level=logging.INFO, format="[funasr-local] %(message)s", stream=sys.stderr)
 log = logging.getLogger(__name__)
@@ -49,6 +50,12 @@ SILENCE_FLUSH_MS = 700
 SILENCE_RMS = 0.004
 # nano pseudo-streaming: re-transcribe the open sentence at most this often
 PARTIAL_INTERVAL_MS = 1200
+# A noisy input must not keep one sentence open forever. Long buffers make
+# generative ASR more likely to loop and also make every pseudo-partial slower.
+MAX_SENTENCE_MS = 20_000
+# A wedged torch/model call occupies the sidecar's only inference thread. Tell
+# the Electron host to restart the sidecar instead of silently queueing forever.
+INFERENCE_TIMEOUT_S = 45
 
 NANO_MODEL_ID = "FunAudioLLM/Fun-ASR-Nano-2512"
 
@@ -172,6 +179,8 @@ class Session:
         self.last_partial_samples = 0
         self.partial_busy = False
         self.sent_gen = 0  # bumped on each final: kills stale partials
+        self.failed = False
+        self.last_heartbeat_at = 0.0
 
     async def send_event(self, event: str, payload=None, **hdr):
         msg = {"header": {"event": event, "task_id": self.task_id, "attributes": {}, **hdr},
@@ -179,6 +188,9 @@ class Session:
         await self.ws.send(json.dumps(msg, ensure_ascii=False))
 
     async def send_sentence(self, text: str, end: bool):
+        text = collapse_degenerate_repetition(text)
+        if not text:
+            return
         await self.send_event(
             "result-generated",
             {
@@ -195,7 +207,29 @@ class Session:
             },
         )
 
+    async def _send_heartbeat_if_due(self):
+        now = time.monotonic()
+        if now - self.last_heartbeat_at < 10:
+            return
+        self.last_heartbeat_at = now
+        await self.send_event(
+            "result-generated",
+            {
+                "output": {
+                    "sentence": {
+                        "begin_time": max(self.sent_begin_ms, 0),
+                        "end_time": self.last_voice_ms,
+                        "text": "",
+                        "heartbeat": True,
+                        "sentence_end": False,
+                    }
+                }
+            },
+        )
+
     async def feed(self, pcm16: bytes):
+        if self.failed:
+            return
         pcm = np.frombuffer(pcm16, dtype=np.int16).astype(np.float32) / 32768.0
         self.buf = np.concatenate([self.buf, pcm])
         while len(self.buf) >= CHUNK_SAMPLES:
@@ -217,6 +251,29 @@ class Session:
             self.silence_ms += block_ms
         return voiced
 
+    async def _run_inference(self, fn, *args):
+        loop = asyncio.get_running_loop()
+        future = loop.run_in_executor(_executor, fn, *args)
+        try:
+            result = await asyncio.wait_for(future, timeout=INFERENCE_TIMEOUT_S)
+            # Distinguish a healthy model returning no text for noise/silence
+            # from a genuinely wedged inference call.
+            await self._send_heartbeat_if_due()
+            return result
+        except asyncio.TimeoutError as error:
+            self.failed = True
+            message = f"local FunASR inference exceeded {INFERENCE_TIMEOUT_S}s"
+            log.error("%s task=%s; requesting sidecar restart", message, self.task_id)
+            try:
+                await self.send_event(
+                    "task-failed",
+                    error_code="INFERENCE_TIMEOUT",
+                    error_message=message,
+                )
+            finally:
+                await self.ws.close()
+            raise RuntimeError(message) from error
+
     async def process_block(self, block: np.ndarray):
         if self.mode == "stream":
             await self._process_stream(block)
@@ -227,12 +284,18 @@ class Session:
 
     async def _process_stream(self, block: np.ndarray):
         self._track_voice(block)
-        loop = asyncio.get_running_loop()
-        inc = await loop.run_in_executor(_executor, _infer_stream, block, self.cache, False)
+        inc = await self._run_inference(_infer_stream, block, self.cache, False)
         if inc:
-            self.text += inc
+            self.text = merge_stream_text(self.text, inc)
             await self.send_sentence(self.text, end=False)
         if self.text and self.silence_ms >= SILENCE_FLUSH_MS:
+            await self.flush_sentence()
+        elif (
+            self.text
+            and self.sent_begin_ms >= 0
+            and self.samples_seen / 16.0 - self.sent_begin_ms >= MAX_SENTENCE_MS
+        ):
+            log.info("forcing stream sentence boundary at %dms", MAX_SENTENCE_MS)
             await self.flush_sentence()
 
     # ---- pseudo streaming (nano): re-transcribe the open sentence ----
@@ -256,6 +319,10 @@ class Session:
         if self.silence_ms >= SILENCE_FLUSH_MS:
             await self._finalize_oneshot()
             return
+        if len(self.sent_buf) / 16.0 >= MAX_SENTENCE_MS:
+            log.info("forcing oneshot sentence boundary at %dms", MAX_SENTENCE_MS)
+            await self._finalize_oneshot()
+            return
 
         # partial: re-transcribe the whole open sentence, throttled + latest-wins
         grown_ms = (len(self.sent_buf) - self.last_partial_samples) / 16.0
@@ -267,8 +334,7 @@ class Session:
 
             async def run_partial():
                 try:
-                    loop = asyncio.get_running_loop()
-                    text = await loop.run_in_executor(_executor, _infer_oneshot, snapshot)
+                    text = await self._run_inference(_infer_oneshot, snapshot)
                     if text and gen == self.sent_gen:  # sentence not finalized meanwhile
                         await self.send_sentence(text, end=False)
                 except Exception as e:
@@ -287,8 +353,7 @@ class Session:
         if len(pcm) < 4800:  # <300ms of audio: click/noise
             self.sent_begin_ms = -1
             return
-        loop = asyncio.get_running_loop()
-        text = await loop.run_in_executor(_executor, _infer_oneshot, pcm)
+        text = await self._run_inference(_infer_oneshot, pcm)
         if text:
             await self.send_sentence(text, end=True)
         self.sent_begin_ms = -1
@@ -303,13 +368,12 @@ class Session:
             return
         # stream mode: flush decoder lookahead; suppress silence hallucinations
         had_voice = self.sent_begin_ms >= 0
-        loop = asyncio.get_running_loop()
         tail = self.buf if len(self.buf) > 0 else np.zeros(960, dtype=np.float32)
         self.buf = np.zeros(0, dtype=np.float32)
         self.samples_seen += len(tail)
-        inc = await loop.run_in_executor(_executor, _infer_stream, tail, self.cache, True)
+        inc = await self._run_inference(_infer_stream, tail, self.cache, True)
         if inc and had_voice:
-            self.text += inc
+            self.text = merge_stream_text(self.text, inc)
         if self.text and had_voice:
             await self.send_sentence(self.text, end=True)
         self.cache = {}

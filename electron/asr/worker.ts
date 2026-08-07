@@ -289,7 +289,12 @@ function handleStreamingPcm(
     }
     // 'partial' VAD events are meaningless here (service streams its own)
   }
-  if (state.vad.state === 'speech') state.lastSpeechAt = Date.now();
+  if (state.vad.state === 'speech') {
+    state.lastSpeechAt = Date.now();
+    // A socket/model failure can happen in the middle of a long utterance.
+    // Reopen on the next PCM frame instead of waiting for a new speech-start.
+    if (!state.stream) ensureStream(state);
+  }
 
   const frameMs = (pcm.length / 16000) * 1000;
   if (state.stream) {
