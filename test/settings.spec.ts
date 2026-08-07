@@ -8,7 +8,7 @@ import {
   INTERVIEW_SYSTEM_PROMPT,
   MEETING_SYSTEM_PROMPT,
 } from '../shared/promptPresets';
-import { DEFAULT_RECORDING_HOOK_PROMPT } from '../shared/recordingHook';
+import { DEFAULT_RECORDING_HOOK_PROMPT, LEGACY_RECORDING_HOOK_PROMPT } from '../shared/recordingHook';
 
 const fakeCipher: SecretCipher = {
   available: () => true,
@@ -38,7 +38,7 @@ describe('SettingsStore', () => {
     expect(s.data.recording).toEqual({
       enabled: true,
       directory: '',
-      codexHook: { enabled: true, prompt: DEFAULT_RECORDING_HOOK_PROMPT },
+      codexHook: { enabled: false, prompt: DEFAULT_RECORDING_HOOK_PROMPT },
     });
     expect(s.getPublic().audio.inputs).toMatchObject([
       { label: '对方', role: 'them', enabled: true },
@@ -203,7 +203,7 @@ describe('SettingsStore', () => {
     expect(saved.llm.provider).toBe('codex');
     expect(saved.vision.provider).toBe('codex');
     expect(saved.llm.codex.cwd).toBe(DEFAULT_CODEX_WORKING_DIRECTORY);
-    expect(saved.recording.codexHook).toEqual({ enabled: true, prompt: DEFAULT_RECORDING_HOOK_PROMPT });
+    expect(saved.recording.codexHook).toEqual({ enabled: false, prompt: DEFAULT_RECORDING_HOOK_PROMPT });
   });
 
   it('preserves explicitly stored scene providers directory and hook settings', () => {
@@ -225,6 +225,15 @@ describe('SettingsStore', () => {
     expect(saved.vision.provider).toBe('api');
     expect(saved.llm.codex).toEqual({ cwd: '/tmp/explicit-project', reuseThread: false });
     expect(saved.recording.codexHook).toEqual({ enabled: false, prompt: '我的自定义 Hook' });
+  });
+
+  it('migrates only the legacy default recording hook prompt', () => {
+    writeFileSync(file, JSON.stringify({
+      version: 1,
+      recording: { codexHook: { enabled: true, prompt: LEGACY_RECORDING_HOOK_PROMPT } },
+    }), 'utf8');
+    const saved = new SettingsStore(file, fakeCipher).getPublic();
+    expect(saved.recording.codexHook).toEqual({ enabled: true, prompt: DEFAULT_RECORDING_HOOK_PROMPT });
   });
 
   it('round-trips the Codex provider settings without clobbering API config', () => {

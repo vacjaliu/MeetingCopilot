@@ -22,12 +22,15 @@
     "harness": "node tools/asr-harness.mjs",
     "smoke:llm": "vite-node tools/llm-smoke.ts",
     "smoke:asr:realtime": "node tools/rt-asr-smoke.mjs",
+    "smoke:speaker": "node tools/speaker-model-smoke.mjs",
     "smoke:e2e:llm": "node tools/e2e-llm.mjs",
     "smoke:e2e:local": "node tools/e2e-local-lifecycle.mjs"
   },
   "dependencies": {
     "@huggingface/transformers": "3.8.1",
+    "diarization-js": "0.1.0",
     "mammoth": "^1.12.0",
+    "onnxruntime-node": "1.21.0",
     "pdf-parse": "^2.4.5",
     "ws": "^8.18.0"
   },

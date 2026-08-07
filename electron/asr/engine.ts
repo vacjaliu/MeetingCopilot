@@ -11,6 +11,7 @@ import { createRequire } from 'module';
 import { dirname, join } from 'path';
 import { existsSync } from 'fs';
 import { pathToFileURL } from 'url';
+import type { SpeakerIdentityRef } from '../../shared/protocol';
 
 export interface EngineInit {
   modelsDir: string;
@@ -22,6 +23,15 @@ export interface TranscribeResult {
   text: string;
   lang?: string;
   inferMs: number;
+  /** Milliseconds relative to the submitted PCM. */
+  words?: StreamingWordTiming[];
+}
+
+export interface StreamingWordTiming {
+  text: string;
+  startMs: number;
+  endMs: number;
+  confidence?: number;
 }
 
 export interface EngineLidResult {
@@ -53,6 +63,11 @@ export interface StreamingSentence {
   text: string;
   beginMs: number;
   endMs: number;
+  speakerIdentity?: SpeakerIdentityRef;
+  utteranceId?: string;
+  streamEpoch?: string;
+  /** Milliseconds relative to the streaming session epoch. */
+  words?: StreamingWordTiming[];
 }
 
 export interface StreamingSessionCallbacks {
@@ -289,6 +304,7 @@ export class WhisperEngine implements AsrEngine {
       task: 'transcribe',
       chunk_length_s: 30,
       language: language === 'auto' ? 'chinese' : language,
+      return_timestamps: 'word',
     };
 
     const t0 = Date.now();
@@ -299,7 +315,18 @@ export class WhisperEngine implements AsrEngine {
 
     const text = typeof r?.text === 'string' ? r.text.trim() : '';
     const lang: string | undefined = r?.chunks?.[0]?.language ?? r?.language ?? undefined;
-    return { text, lang, inferMs };
+    const words = Array.isArray(r?.chunks)
+      ? r.chunks.flatMap((chunk: { text?: unknown; timestamp?: unknown }) => {
+          const timestamp = Array.isArray(chunk.timestamp) ? chunk.timestamp : [];
+          const start = timestamp[0];
+          const end = timestamp[1];
+          return typeof chunk.text === 'string' && typeof start === 'number' && typeof end === 'number'
+            && Number.isFinite(start) && Number.isFinite(end)
+            ? [{ text: chunk.text, startMs: start * 1000, endMs: end * 1000 }]
+            : [];
+        })
+      : undefined;
+    return { text, lang, inferMs, words };
   }
 }
 

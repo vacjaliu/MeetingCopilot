@@ -648,6 +648,25 @@ body {
   margin-top: 7px;
 }
 
+.bubble-speaker-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 4px 0 7px;
+}
+
+.bubble-speaker-editor input {
+  width: 100%;
+  background: var(--input-bg);
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  color: var(--text);
+  padding: 6px 7px;
+  font: inherit;
+  outline: none;
+  user-select: text;
+}
+
 .transcript-notice {
   max-width: 46%;
   overflow: hidden;

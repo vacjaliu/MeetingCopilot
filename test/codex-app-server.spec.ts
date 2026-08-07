@@ -160,20 +160,70 @@ describe('CodexAppServerClient', () => {
     expect(start?.params).toMatchObject({
       cwd: '/tmp/project',
       approvalPolicy: 'never',
-      sandbox: 'read-only',
+      sandbox: 'workspace-write',
       ephemeral: false,
     });
+    expect((start?.params as Record<string, unknown>).developerInstructions).toContain(
+      'run the project Router',
+    );
+    expect((start?.params as Record<string, unknown>).developerInstructions).toContain(
+      'load and use the selected skills',
+    );
     const firstTurn = transport.requests.find((request) => request.method === 'turn/start');
     expect(firstTurn?.params).toMatchObject({
       input: [
         { type: 'text', text: 'first question' },
         { type: 'image', url: 'data:image/png;base64,abc' },
       ],
+      sandboxPolicy: {
+        type: 'workspaceWrite',
+        writableRoots: ['/tmp/project'],
+        networkAccess: true,
+        excludeTmpdirEnvVar: false,
+        excludeSlashTmp: false,
+      },
     });
     const names = transport.requests
       .filter((request) => request.method === 'thread/name/set')
       .map((request) => (request.params as Record<string, unknown>).name);
     expect(names).toEqual(['MeetingCopilot · Interview', 'MeetingCopilot · Renamed interview']);
+    client.stop();
+  });
+
+  it('gives recording hooks a separate bounded agent profile with tools and network access', async () => {
+    const transport = new FakeTransport();
+    const client = new CodexAppServerClient(() => transport);
+
+    await client.answer({
+      requestId: 'recording-hook-1',
+      cwd: '/tmp/project',
+      prompt: 'create the meeting note and notify me',
+      executionProfile: 'recording-hook',
+      writableRoots: ['/tmp/recording'],
+      threadName: 'MeetingCopilot · Recording hook',
+      onThread: () => {},
+      onDelta: () => {},
+    });
+
+    const start = transport.requests.find((request) => request.method === 'thread/start');
+    expect(start?.params).toMatchObject({
+      cwd: '/tmp/project',
+      approvalPolicy: 'never',
+      sandbox: 'workspace-write',
+    });
+    expect((start?.params as Record<string, unknown>).developerInstructions).toContain(
+      'route to and use the relevant skills',
+    );
+    const turn = transport.requests.find((request) => request.method === 'turn/start');
+    expect(turn?.params).toMatchObject({
+      sandboxPolicy: {
+        type: 'workspaceWrite',
+        writableRoots: ['/tmp/project', '/tmp/recording'],
+        networkAccess: true,
+        excludeTmpdirEnvVar: false,
+        excludeSlashTmp: false,
+      },
+    });
     client.stop();
   });
 

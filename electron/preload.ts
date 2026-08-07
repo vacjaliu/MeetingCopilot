@@ -14,6 +14,8 @@ import {
   type RecordingInfo,
   type SessionsFile,
   type SettingsPatch,
+  type SpeakerProfileSaveRequest,
+  type SpeakerProfileSummary,
   type TranscriptAuditRequest,
   type TranscriptAuditResult,
   type VisionAskPayload,
@@ -23,6 +25,9 @@ export interface McApi {
   readonly platform: NodeJS.Platform;
   getSettings(): Promise<PublicSettings>;
   setSettings(patch: SettingsPatch): Promise<PublicSettings>;
+  listSpeakerProfiles(): Promise<SpeakerProfileSummary[]>;
+  saveSpeakerProfile(input: SpeakerProfileSaveRequest): Promise<SpeakerProfileSummary>;
+  deleteSpeakerProfile(profileId: string): Promise<boolean>;
   pickCodexCwd(): Promise<string | null>;
   importKnowledge(): Promise<{ chars: number }>;
   clearKnowledge(): Promise<{ chars: number }>;
@@ -77,6 +82,9 @@ const api: McApi = {
   platform: process.platform,
   getSettings: () => ipcRenderer.invoke(IPC.settingsGet),
   setSettings: (patch) => ipcRenderer.invoke(IPC.settingsSet, patch),
+  listSpeakerProfiles: () => ipcRenderer.invoke(IPC.speakerProfilesList),
+  saveSpeakerProfile: (input) => ipcRenderer.invoke(IPC.speakerProfilesSave, input),
+  deleteSpeakerProfile: (profileId) => ipcRenderer.invoke(IPC.speakerProfilesDelete, profileId),
   pickCodexCwd: () => ipcRenderer.invoke(IPC.codexPickCwd),
   importKnowledge: () => ipcRenderer.invoke(IPC.knowledgeImport),
   clearKnowledge: () => ipcRenderer.invoke(IPC.knowledgeClear),

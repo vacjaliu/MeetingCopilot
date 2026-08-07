@@ -16,7 +16,10 @@ import {
   inferSceneMode,
   MEETING_SYSTEM_PROMPT,
 } from '../shared/promptPresets';
-import { DEFAULT_RECORDING_HOOK_PROMPT } from '../shared/recordingHook';
+import {
+  DEFAULT_RECORDING_HOOK_PROMPT,
+  LEGACY_RECORDING_HOOK_PROMPT,
+} from '../shared/recordingHook';
 
 export interface SecretCipher {
   available(): boolean;
@@ -158,7 +161,8 @@ export function defaultSettings(platform: string = process.platform): SettingsFi
     recording: {
       enabled: true,
       directory: '',
-      codexHook: { enabled: true, prompt: DEFAULT_RECORDING_HOOK_PROMPT },
+      // External writes require an explicit opt-in. Existing stored choices win.
+      codexHook: { enabled: false, prompt: DEFAULT_RECORDING_HOOK_PROMPT },
     },
   };
 }
@@ -180,6 +184,10 @@ export class SettingsStore {
     try {
       if (!existsSync(this.filePath)) return defaults;
       const raw = JSON.parse(readFileSync(this.filePath, 'utf8')) as Partial<SettingsFile>;
+      const storedHook = raw.recording?.codexHook;
+      const migratedHook = storedHook?.prompt === LEGACY_RECORDING_HOOK_PROMPT
+        ? { ...storedHook, prompt: DEFAULT_RECORDING_HOOK_PROMPT }
+        : storedHook;
       // per-section merge keeps forward/backward compatibility
       return {
         version: 1,
@@ -202,7 +210,7 @@ export class SettingsStore {
         recording: {
           ...defaults.recording,
           ...raw.recording,
-          codexHook: { ...defaults.recording.codexHook!, ...raw.recording?.codexHook },
+          codexHook: { ...defaults.recording.codexHook!, ...migratedHook },
         },
       };
     } catch (e) {
@@ -330,7 +338,7 @@ export class SettingsStore {
       audio: { inputs: sanitizeAudioInputs(d.audio.inputs ?? defaultAudioInputs()) },
       recording: {
         ...d.recording,
-        codexHook: { enabled: true, prompt: DEFAULT_RECORDING_HOOK_PROMPT, ...d.recording.codexHook },
+        codexHook: { enabled: false, prompt: DEFAULT_RECORDING_HOOK_PROMPT, ...d.recording.codexHook },
         defaultDirectory: '',
       },
     };

@@ -4,7 +4,7 @@
  * WebGPU later). Do not add engine-specific fields here.
  */
 
-import type { AudioSourceRef } from '../../shared/protocol';
+import type { AsrWordTiming, AudioSourceRef, SpeakerIdentityRef } from '../../shared/protocol';
 
 export interface WorkerInit {
   type: 'init';
@@ -65,6 +65,10 @@ export interface WorkerSegment {
   lang?: string;
   speaker: 'them' | 'me';
   source?: AudioSourceRef;
+  speakerIdentity?: SpeakerIdentityRef;
+  utteranceId?: string;
+  streamEpoch?: string;
+  words?: AsrWordTiming[];
   audioMs: number;
   speechStartTs: number;
   speechEndTs: number;
@@ -78,6 +82,18 @@ export interface WorkerPartial {
   speaker: 'them' | 'me';
   text: string;
   source?: AudioSourceRef;
+}
+
+/** Finalized audio for asynchronous speaker attribution. Never sent to renderer. */
+export interface WorkerSpeakerSample {
+  type: 'speaker-sample';
+  speaker: 'them' | 'me';
+  source?: AudioSourceRef;
+  utteranceId: string;
+  streamEpoch: string;
+  speechMs: number;
+  speechStartTs: number;
+  pcm: Float32Array;
 }
 
 export interface WorkerStatus {
@@ -101,6 +117,7 @@ export type WorkerOutMessage =
   | WorkerReady
   | WorkerSegment
   | WorkerPartial
+  | WorkerSpeakerSample
   | WorkerStatus
   | WorkerDrained
   | WorkerError;

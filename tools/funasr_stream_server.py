@@ -34,7 +34,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 from funasr_device import run_with_device_fallback
-from funasr_safety import collapse_degenerate_repetition, merge_stream_text
+from funasr_safety import collapse_degenerate_repetition, extract_timed_words, merge_stream_text
 
 logging.basicConfig(level=logging.INFO, format="[funasr-local] %(message)s", stream=sys.stderr)
 log = logging.getLogger(__name__)
@@ -157,6 +157,14 @@ def _infer_oneshot(pcm: np.ndarray) -> str:
     return _text_of(_timed(lambda: _models["oneshot"].generate(input=tensor, batch_size=1)))
 
 
+def _infer_oneshot_result(pcm: np.ndarray) -> dict:
+    import torch
+
+    tensor = torch.from_numpy(np.ascontiguousarray(pcm))
+    result = _timed(lambda: _models["oneshot"].generate(input=tensor, batch_size=1))
+    return result[0] if result and isinstance(result, list) else {}
+
+
 class Session:
     """One WS connection = one streaming task (mirrors DashScope semantics)."""
 
@@ -179,6 +187,7 @@ class Session:
         self.last_partial_samples = 0
         self.partial_busy = False
         self.sent_gen = 0  # bumped on each final: kills stale partials
+        self.sent_audio_begin_ms = 0
         self.failed = False
         self.last_heartbeat_at = 0.0
 
@@ -187,7 +196,7 @@ class Session:
                "payload": payload or {}}
         await self.ws.send(json.dumps(msg, ensure_ascii=False))
 
-    async def send_sentence(self, text: str, end: bool):
+    async def send_sentence(self, text: str, end: bool, words=None, begin_ms=None):
         text = collapse_degenerate_repetition(text)
         if not text:
             return
@@ -196,11 +205,12 @@ class Session:
             {
                 "output": {
                     "sentence": {
-                        "begin_time": max(self.sent_begin_ms, 0),
+                        "begin_time": max(self.sent_begin_ms if begin_ms is None else begin_ms, 0),
                         "end_time": self.last_voice_ms,
                         "text": text,
                         "heartbeat": False,
                         "sentence_end": end,
+                        **({"words": words} if words else {}),
                     }
                 },
                 "usage": None,
@@ -307,6 +317,7 @@ class Session:
         if not in_sentence:
             if voiced:
                 # sentence starts: include one block of pre-roll
+                self.sent_audio_begin_ms = max(0, self.sent_begin_ms - len(self.pre_block) / 16.0)
                 self.sent_buf = np.concatenate([self.pre_block, block])
                 self.last_partial_samples = 0
             else:
@@ -353,9 +364,16 @@ class Session:
         if len(pcm) < 4800:  # <300ms of audio: click/noise
             self.sent_begin_ms = -1
             return
-        text = await self._run_inference(_infer_oneshot, pcm)
+        result = await self._run_inference(_infer_oneshot_result, pcm)
+        text = (result.get("text") or "").strip()
         if text:
-            await self.send_sentence(text, end=True)
+            words = extract_timed_words(result, self.sent_audio_begin_ms)
+            await self.send_sentence(
+                text,
+                end=True,
+                words=words,
+                begin_ms=self.sent_audio_begin_ms,
+            )
         self.sent_begin_ms = -1
         self.silence_ms = 0.0
 

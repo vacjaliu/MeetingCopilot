@@ -65,7 +65,7 @@ describe('macOS sidecar portability', () => {
     expect(sidecarStopPlan('darwin', 42)).toEqual({
       kind: 'signal',
       pid: -42,
-      signal: 'SIGTERM',
+      signal: 'SIGINT',
     });
   });
 });

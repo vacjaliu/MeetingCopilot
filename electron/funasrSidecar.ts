@@ -67,7 +67,9 @@ export function sidecarStopPlan(platform: string, pid: number): SidecarStopPlan 
   if (platform === 'win32') {
     return { kind: 'command', file: 'taskkill', args: ['/pid', String(pid), '/T', '/F'] };
   }
-  return { kind: 'signal', pid: -pid, signal: 'SIGTERM' };
+  // SIGINT lets Python unwind asyncio/model workers and release shared
+  // semaphores. The two-second fallback below still escalates to SIGKILL.
+  return { kind: 'signal', pid: -pid, signal: 'SIGINT' };
 }
 
 /** ws://127.0.0.1:10097/... -> 10097; null for anything non-local (pure, tested) */

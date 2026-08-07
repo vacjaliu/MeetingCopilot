@@ -10,6 +10,7 @@
  * worker_threads support is kept only as a compat path for tests.
  */
 import { parentPort as threadPort } from 'worker_threads';
+import { randomUUID } from 'crypto';
 import { VadSegmenter } from './vad';
 import {
   WhisperEngine,
@@ -73,6 +74,11 @@ interface InputState {
   streamEpoch: number;
   lastSpeechAt: number;
   ring: { pcm: Float32Array; ms: number }[];
+  streamAudio?: StreamAudioBuffer;
+}
+interface StreamAudioBuffer {
+  chunks: { startSample: number; pcm: Float32Array }[];
+  totalSamples: number;
 }
 const inputStates = new Map<string, InputState>();
 let localPartials = false;
@@ -97,6 +103,7 @@ function stateFor(speaker: Channel, source?: AudioSourceRef): InputState {
       streamEpoch: 0,
       lastSpeechAt: 0,
       ring: [],
+      streamAudio: undefined,
     };
     inputStates.set(key, state);
   } else if (source) {
@@ -111,6 +118,8 @@ let segCounter = 0;
 let shuttingDown = false;
 let lastInferTs = Date.now();
 let partialBusy = false;
+/** Stable identity for finalized segments produced by this worker lifetime. */
+const workerStreamEpoch = randomUUID();
 /** live partials: on for local (GPU idle), off for cloud (per-call cost) */
 const PARTIAL_INTERVAL_MS = 1400;
 
@@ -202,6 +211,9 @@ function ensureStream(state: InputState): void {
   const ringDur = state.ring.reduce((a, c) => a + c.ms, 0);
   state.streamEpoch = Date.now() - ringDur;
   const epoch = state.streamEpoch;
+  const streamEpoch = randomUUID();
+  const audioBuffer: StreamAudioBuffer = { chunks: [], totalSamples: 0 };
+  state.streamAudio = audioBuffer;
   state.streamSource = state.source;
   const streamSource = state.source;
   const ch = state.speaker;
@@ -215,30 +227,65 @@ function ensureStream(state: InputState): void {
       onSentence: (s) => {
         if (shuttingDown || isJunkTranscript(s.text)) return;
         const now = Date.now();
+        const id = ++segCounter;
+        const utteranceId = s.utteranceId ?? `${state.key}:${streamEpoch}:${id}`;
+        const effectiveStreamEpoch = s.streamEpoch ?? streamEpoch;
+        const audioMs = Math.max(0, s.endMs - s.beginMs);
+        const words = s.words?.map((word) => ({
+          text: word.text,
+          startTs: epoch + word.startMs,
+          endTs: epoch + word.endMs,
+          ...(word.confidence === undefined ? {} : { confidence: word.confidence }),
+        }));
         post({
           type: 'segment',
-          id: ++segCounter,
+          id,
           text: s.text,
           lang: undefined,
           speaker: ch,
           source: streamSource,
-          audioMs: Math.max(0, s.endMs - s.beginMs),
+          speakerIdentity: s.speakerIdentity,
+          utteranceId,
+          streamEpoch: effectiveStreamEpoch,
+          audioMs,
+          words,
           speechStartTs: epoch + s.beginMs,
           speechEndTs: epoch + s.endMs,
           vadCloseTs: epoch + s.endMs,
           inferStartTs: epoch + s.endMs,
           inferEndTs: now,
         });
+        const pcm = sliceStreamAudio(audioBuffer, s.beginMs, s.endMs);
+        if (pcm.length >= 16_000) {
+          post({
+            type: 'speaker-sample',
+            speaker: ch,
+            source: streamSource,
+            utteranceId,
+            streamEpoch: effectiveStreamEpoch,
+            speechMs: audioMs,
+            speechStartTs: epoch + s.beginMs,
+            pcm,
+          });
+        }
       },
       onError: (message) => {
-        state.stream = null;
+        // Ignore a late error from an older socket after a replacement stream
+        // has already opened. Otherwise it can tear down the healthy session.
+        if (state.stream === session) {
+          state.stream = null;
+          state.streamAudio = undefined;
+        }
         if (!shuttingDown) post({ type: 'error', message: `streaming ASR (${state.key}): ${message}`, fatal: false });
       },
     },
     { language },
   );
   // flush pre-roll first so the first syllable survives, then live frames follow
-  for (const c of state.ring) session.push(c.pcm);
+  for (const c of state.ring) {
+    appendStreamAudio(audioBuffer, c.pcm);
+    session.push(c.pcm);
+  }
   state.ring = [];
   state.stream = session;
   console.log(`[worker] stream open input=${state.key}`);
@@ -249,8 +296,50 @@ function closeStream(state: InputState): Promise<void> {
   if (!s) return Promise.resolve();
   state.stream = null;
   state.streamSource = undefined;
+  const audioBuffer = state.streamAudio;
   console.log(`[worker] stream close input=${state.key}`);
-  return s.close().catch(() => undefined);
+  return s.close().catch(() => undefined).finally(() => {
+    if (state.streamAudio === audioBuffer) state.streamAudio = undefined;
+  });
+}
+
+const MAX_STREAM_AUDIO_SAMPLES = 16000 * 120;
+
+function appendStreamAudio(buffer: StreamAudioBuffer, pcm: Float32Array): void {
+  const copy = pcm.slice();
+  buffer.chunks.push({ startSample: buffer.totalSamples, pcm: copy });
+  buffer.totalSamples += copy.length;
+  const keepAfter = buffer.totalSamples - MAX_STREAM_AUDIO_SAMPLES;
+  while (
+    buffer.chunks.length > 1 &&
+    buffer.chunks[0].startSample + buffer.chunks[0].pcm.length <= keepAfter
+  ) {
+    buffer.chunks.shift();
+  }
+}
+
+function sliceStreamAudio(buffer: StreamAudioBuffer, beginMs: number, endMs: number): Float32Array {
+  const begin = Math.max(0, Math.floor(beginMs * 16));
+  const end = Math.min(buffer.totalSamples, Math.ceil(endMs * 16));
+  if (end <= begin) return new Float32Array();
+  const pieces: Float32Array[] = [];
+  let length = 0;
+  for (const chunk of buffer.chunks) {
+    const chunkEnd = chunk.startSample + chunk.pcm.length;
+    const from = Math.max(begin, chunk.startSample);
+    const to = Math.min(end, chunkEnd);
+    if (to <= from) continue;
+    const piece = chunk.pcm.subarray(from - chunk.startSample, to - chunk.startSample);
+    pieces.push(piece);
+    length += piece.length;
+  }
+  const out = new Float32Array(length);
+  let offset = 0;
+  for (const piece of pieces) {
+    out.set(piece, offset);
+    offset += piece.length;
+  }
+  return out;
 }
 
 async function flushAndDrain(requestId?: string): Promise<void> {
@@ -300,6 +389,7 @@ function handleStreamingPcm(
   if (state.stream) {
     // stream every frame (speech AND trailing silence) so the service's
     // sentence timing stays continuous; cost is bounded by the idle close
+    if (state.streamAudio) appendStreamAudio(state.streamAudio, pcm);
     state.stream.push(pcm);
   } else {
     state.ring.push({ pcm, ms: frameMs });
@@ -389,19 +479,39 @@ async function pump(): Promise<void> {
       writeFileSync(`${process.env.TEMP}/mc-seg-${Date.now()}.f32`, Buffer.from(seg.pcm.buffer, seg.pcm.byteOffset, seg.pcm.byteLength));
     }
     if (!isJunkTranscript(r.text)) {
+      const id = ++segCounter;
+      const utteranceId = `${seg.inputKey}:${workerStreamEpoch}:${id}`;
       post({
         type: 'segment',
-        id: ++segCounter,
+        id,
         text: r.text,
         lang: r.lang ?? (effLang === 'auto' ? undefined : effLang),
         speaker: seg.speaker,
         source: seg.source,
+        utteranceId,
+        streamEpoch: workerStreamEpoch,
         audioMs,
+        words: r.words?.map((word) => ({
+          text: word.text,
+          startTs: seg.startTs + word.startMs,
+          endTs: seg.startTs + word.endMs,
+          ...(word.confidence === undefined ? {} : { confidence: word.confidence }),
+        })),
         speechStartTs: seg.startTs,
         speechEndTs: seg.endTs,
         vadCloseTs: seg.vadCloseTs,
         inferStartTs,
         inferEndTs,
+      });
+      post({
+        type: 'speaker-sample',
+        speaker: seg.speaker,
+        source: seg.source,
+        utteranceId,
+        streamEpoch: workerStreamEpoch,
+        speechMs: audioMs,
+        speechStartTs: seg.startTs,
+        pcm: seg.pcm,
       });
     }
   } catch (e) {

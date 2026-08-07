@@ -14,6 +14,8 @@ import type {
 } from '../shared/protocol';
 import {
   appendSegment,
+  applySpeakerAttribution,
+  assignSpeakerIdentity,
   nextSegmentId,
   percentile,
   reindexSegments,
@@ -324,6 +326,21 @@ export function App() {
       } else if (ev.kind === 'partial') {
         const key = ev.source?.inputId || ev.speaker;
         setPartials((p) => ({ ...p, [key]: { text: ev.text, speaker: ev.speaker, source: ev.source } }));
+      } else if (ev.kind === 'speaker-attribution') {
+        // Attribution is asynchronous and may arrive after the user switched
+        // sessions. Find the owning segment globally instead of assuming the
+        // currently visible session.
+        setSessions((sessions) => sessions.map((session) => {
+          const before = session.segments ?? [];
+          const segments = applySpeakerAttribution(
+            before,
+            ev.utteranceId,
+            ev.streamEpoch,
+            ev.identity,
+            ev.parts,
+          );
+          return segments === before ? session : { ...session, segments };
+        }));
       } else if (ev.kind === 'segment') {
         const key = ev.source?.inputId || ev.speaker;
         setPartials((p) => {
@@ -362,6 +379,10 @@ export function App() {
                     lang: ev.lang,
                     speaker: ev.speaker,
                     source: ev.source,
+                    speakerIdentity: ev.speakerIdentity,
+                    utteranceId: ev.utteranceId,
+                    streamEpoch: ev.streamEpoch,
+                    words: ev.words,
                     startTs: ev.timings.speechStartTs,
                     endTs: ev.timings.speechEndTs,
                     e2eMs,
@@ -646,13 +667,11 @@ export function App() {
         recording: info,
         sessionId: session.id,
         sessionName: session.name,
-        codexThreadId: session.codexThreadId,
         resume: material.resume,
         jd: material.jd,
       });
       patchSession(session.id, (stored) => ({
         ...stored,
-        ...(result.threadId ? { codexThreadId: result.threadId } : {}),
         turns: stored.turns.map((turn) => turn.id === turnId
           ? result.status === 'succeeded'
             ? { ...turn, text: result.text ?? '', status: 'done' as const }
@@ -702,7 +721,8 @@ export function App() {
     seg: TranscriptSegment,
     action:
       | { kind: 'revision'; previousText: string; revisedText: string }
-      | { kind: 'annotation'; annotationId: string; text: string },
+      | { kind: 'annotation'; annotationId: string; text: string }
+      | { kind: 'speaker_assignment'; identity: NonNullable<TranscriptSegment['speakerIdentity']> },
     occurredAt: number,
   ) => {
     if (!seg.archive) {
@@ -755,6 +775,54 @@ export function App() {
       text,
     }, createdAt);
   }, [appendTranscriptAudit, setSeg]);
+
+  const assignTranscriptSpeaker = useCallback((seg: TranscriptSegment, value: string) => {
+    const displayName = value.trim();
+    if (!displayName) return;
+    const sid = currentIdRef.current;
+    const clusterId = seg.speakerIdentity?.clusterId ?? `manual:${sid}:${seg.id}`;
+    const identity = {
+      ...seg.speakerIdentity,
+      clusterId,
+      displayName,
+      status: 'manual' as const,
+    };
+    const session = sessionsRef.current.find((item) => item.id === sid);
+    const affected = (session?.segments ?? []).filter((item) =>
+      item.id === seg.id || item.speakerIdentity?.clusterId === clusterId,
+    );
+    patchSession(sid, (stored) => ({
+      ...stored,
+      segments: assignSpeakerIdentity(
+        stored.segments ?? [],
+        affected.map((item) => item.id),
+        identity,
+      ),
+    }));
+    for (const item of affected) {
+      void appendTranscriptAudit(item, { kind: 'speaker_assignment', identity }, Date.now());
+    }
+    // Persist the human-approved name separately from session text. Failure is
+    // non-destructive: the current transcript label remains intact.
+    void window.mc.saveSpeakerProfile({
+      profileId: seg.speakerIdentity?.profileId,
+      displayName,
+      clusterId,
+    }).then((profile) => {
+      patchSession(sid, (stored) => ({
+        ...stored,
+        segments: assignSpeakerIdentity(
+          stored.segments ?? [],
+          (stored.segments ?? [])
+            .filter((item) => item.speakerIdentity?.clusterId === clusterId || item.id === seg.id)
+            .map((item) => item.id),
+          { ...identity, profileId: profile.id },
+        ),
+      }));
+    }).catch((error) => {
+      console.warn('[speaker-profile] save failed:', (error as Error).message);
+    });
+  }, [appendTranscriptAudit, patchSession]);
 
   const toggleAnswerLang = useCallback(async () => {
     if (!settings) return;
@@ -938,6 +1006,7 @@ export function App() {
           onTranslate={translateSegment}
           onEdit={editTranscriptSegment}
           onAnnotate={annotateTranscriptSegment}
+          onAssignSpeaker={assignTranscriptSpeaker}
           onClear={clearTranscript}
           notice={transcriptNotice}
         />

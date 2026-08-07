@@ -27,6 +27,7 @@ export function TranscriptPanel({
   onTranslate,
   onEdit,
   onAnnotate,
+  onAssignSpeaker,
   onClear,
   notice,
 }: {
@@ -36,6 +37,7 @@ export function TranscriptPanel({
   onTranslate: (seg: TranscriptSegment) => void;
   onEdit: (seg: TranscriptSegment, text: string) => void;
   onAnnotate: (seg: TranscriptSegment, text: string) => void;
+  onAssignSpeaker: (seg: TranscriptSegment, displayName: string) => void;
   onClear: () => void;
   notice?: string | null;
 }) {
@@ -48,6 +50,8 @@ export function TranscriptPanel({
   const [editDraft, setEditDraft] = useState('');
   const [annotatingId, setAnnotatingId] = useState<number | null>(null);
   const [annotationDraft, setAnnotationDraft] = useState('');
+  const [speakerEditingId, setSpeakerEditingId] = useState<number | null>(null);
+  const [speakerDraft, setSpeakerDraft] = useState('');
 
   useEffect(() => {
     if (stick && boxRef.current) boxRef.current.scrollTop = boxRef.current.scrollHeight;
@@ -111,13 +115,21 @@ export function TranscriptPanel({
         ) : (
           segments.map((s) => {
             const me = s.speaker === 'me';
-            const role = me
+            const sourceRole = me
               ? t.transcript.me
               : sourceDisplayName(s.source, {
                   remote: t.transcript.them,
                   system: t.transcript.systemAudio,
                   input: t.transcript.audioInput,
                 });
+            const role = s.speakerIdentity?.displayName
+              ?? (s.speakerIdentity?.overlap
+                ? t.transcript.overlappingSpeakers
+                : s.speakerIdentity?.mixed
+                  ? t.transcript.mixedSpeakers
+                : s.speakerIdentity?.clusterOrdinal
+                  ? t.transcript.speakerN(s.speakerIdentity.clusterOrdinal)
+                  : sourceRole);
             return (
               <div
                 key={s.id}
@@ -132,6 +144,35 @@ export function TranscriptPanel({
                 }}
               >
                 <div className="bubble-role">{role}</div>
+                {speakerEditingId === s.id && (
+                  <div className="bubble-speaker-editor" onClick={(event) => event.stopPropagation()}>
+                    <input
+                      autoFocus
+                      value={speakerDraft}
+                      placeholder={t.transcript.speakerPlaceholder}
+                      aria-label={t.transcript.speakerLabel}
+                      onChange={(event) => setSpeakerDraft(event.target.value)}
+                      onKeyDown={(event) => {
+                        if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && speakerDraft.trim()) {
+                          onAssignSpeaker(s, speakerDraft);
+                          setSpeakerEditingId(null);
+                        } else if (event.key === 'Escape') {
+                          setSpeakerEditingId(null);
+                        }
+                      }}
+                    />
+                    <div className="bubble-editor-actions">
+                      <button className="btn btn-sm btn-primary" onClick={() => {
+                        if (!speakerDraft.trim()) return;
+                        onAssignSpeaker(s, speakerDraft);
+                        setSpeakerEditingId(null);
+                      }}>{t.transcript.assignSpeaker}</button>
+                      <button className="btn btn-sm" onClick={() => setSpeakerEditingId(null)}>
+                        {t.transcript.cancel}
+                      </button>
+                    </div>
+                  </div>
+                )}
                 {editingId === s.id ? (
                   <div className="bubble-editor" onClick={(event) => event.stopPropagation()}>
                     <textarea
@@ -220,11 +261,26 @@ export function TranscriptPanel({
                 <div className="bubble-btns">
                   <button
                     className="bubble-ask bubble-action-neutral"
+                    title={t.transcript.speakerTitle}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      setEditingId(null);
+                      setEditingWidth(null);
+                      setAnnotatingId(null);
+                      setSpeakerEditingId(s.id);
+                      setSpeakerDraft(s.speakerIdentity?.displayName ?? '');
+                    }}
+                  >
+                    {t.transcript.speakerBtn}
+                  </button>
+                  <button
+                    className="bubble-ask bubble-action-neutral"
                     title={t.transcript.editTitle}
                     onClick={(event) => {
                       event.stopPropagation();
                       const bubble = event.currentTarget.closest<HTMLElement>('.bubble');
                       setAnnotatingId(null);
+                      setSpeakerEditingId(null);
                       setEditingWidth(bubble?.getBoundingClientRect().width ?? null);
                       setEditingId(s.id);
                       setEditDraft(s.text);
@@ -239,6 +295,7 @@ export function TranscriptPanel({
                       event.stopPropagation();
                       setEditingId(null);
                       setEditingWidth(null);
+                      setSpeakerEditingId(null);
                       setAnnotatingId(s.id);
                       setAnnotationDraft('');
                     }}

@@ -50,7 +50,7 @@ worker.on('message', (m) => {
     console.log(`  [partial ${m.speaker}] ${m.text}`);
   } else if (m.type === 'segment') {
     finals.push(m);
-    console.log(`[FINAL ${m.speaker}] (${m.audioMs}ms audio) ${m.text}`);
+    console.log(`[FINAL ${m.speaker}] (${m.audioMs}ms audio, ${m.words?.length ?? 0} words) ${m.text}`);
   } else if (m.type === 'error') {
     console.error(`[error fatal=${m.fatal}] ${m.message}`);
     if (m.fatal) fail(m.message);
@@ -116,6 +116,10 @@ console.log(`\nzh finals: ${zhText}`);
 console.log(`en finals: ${enText}`);
 console.log(`partials seen: ${partials}`);
 
+const timedFinals = finals.filter((f) => Array.isArray(f.words) && f.words.length > 0);
+const timedWords = timedFinals.flatMap((f) => f.words);
+console.log(`word timings: ${timedFinals.length}/${finals.length} finals, ${timedWords.length} tokens`);
+
 if (!zhText) fail('no Chinese final segment');
 if (!/[一-鿿]/.test(zhText)) fail(`no Chinese characters: ${zhText}`);
 if (!zhText.includes('核心产品')) console.warn('SMOKE_WARN: expected substring 核心产品 missing');
@@ -124,5 +128,16 @@ if (!/products|advantages|artificial/i.test(enText)) {
   console.warn(`SMOKE_WARN: English missing expected words: ${enText}`);
 }
 if (partials === 0) console.warn('SMOKE_WARN: no partials observed (streaming captions may not update live)');
+if (URL_.startsWith('ws://127.0.0.1') && /nano/i.test(MODEL)) {
+  if (timedWords.length === 0) fail('local Fun-ASR-Nano returned no word timestamps');
+  for (const word of timedWords) {
+    if (!word.text || !Number.isFinite(word.startTs) || !Number.isFinite(word.endTs)) {
+      fail(`invalid timed word: ${JSON.stringify(word)}`);
+    }
+    if (word.startTs < 0 || word.endTs < word.startTs) {
+      fail(`non-monotonic timed word: ${JSON.stringify(word)}`);
+    }
+  }
+}
 console.log('SMOKE_OK');
 process.exit(0);

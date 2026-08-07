@@ -24,6 +24,7 @@ import type {
   TranscriptAuditResult,
 } from '../../shared/protocol';
 import { Float32WavWriter, repairFloat32Wav } from './wavWriter';
+import { splitTimedSegment } from '../../shared/transcript';
 
 export interface RecordingStart {
   sessionId: string;
@@ -148,6 +149,7 @@ function displaySpeaker(speaker: Speaker, source?: AudioSourceRef): string {
 export class RecordingArchiveManager {
   private current: Run | null = null;
   private readonly runs: Run[] = [];
+  private readonly utteranceRecords = new Map<string, { run: Run; event: AsrSegmentEvent }>();
   private readonly indexPath: string;
 
   constructor(private readonly defaultRootDir: string) {
@@ -286,6 +288,59 @@ export class RecordingArchiveManager {
         updatedAt: Date.now(),
       };
       this.writeLive(run);
+      return;
+    }
+    if (event.kind === 'speaker-attribution') {
+      const stored = this.utteranceRecords.get(`${event.streamEpoch}:${event.utteranceId}`);
+      if (!stored) return;
+      const { run, event: original } = stored;
+      appendAndSync(
+        join(run.manifest.dir, run.manifest.files.jsonl),
+        `${JSON.stringify({
+          kind: 'speaker_attribution',
+          recordedAt: Date.now(),
+          utteranceId: event.utteranceId,
+          streamEpoch: event.streamEpoch,
+          identity: event.identity,
+          parts: event.parts,
+        })}\n`,
+      );
+      const split = event.parts?.length
+        ? splitTimedSegment({
+            id: original.id,
+            text: original.text.trim(),
+            originalText: original.text.trim(),
+            speaker: original.speaker,
+            source: original.source,
+            utteranceId: original.utteranceId,
+            streamEpoch: original.streamEpoch,
+            words: original.words,
+            startTs: original.timings.speechStartTs,
+            endTs: original.timings.speechEndTs,
+          }, event.parts, () => original.id)
+        : null;
+      if (split && split.length > 1) {
+        const lines = split.map((segment) => {
+          const label = segment.speakerIdentity?.displayName
+            ?? (segment.speakerIdentity?.overlap
+              ? '多人重叠'
+              : segment.speakerIdentity?.clusterOrdinal
+                ? `说话人 ${segment.speakerIdentity.clusterOrdinal}`
+                : '未知说话人');
+          const start = Math.max(0, segment.startTs - run.manifest.startedAt);
+          const end = Math.max(start, segment.endTs - run.manifest.startedAt);
+          return `[${formatElapsed(start)} - ${formatElapsed(end)}] ${label}：${segment.text}`;
+        });
+        appendAndSync(
+          join(run.manifest.dir, run.manifest.files.markdown),
+          `[说话人分轨修正]\n${lines.join('\n\n')}\n\n`,
+        );
+      } else if (event.identity.mixed || event.identity.overlap) {
+        appendAndSync(
+          join(run.manifest.dir, run.manifest.files.markdown),
+          `[说话人风险] 上一片段包含${event.identity.overlap ? '重叠语音' : '多个说话人'}，未进行猜测性文本拆分。\n\n`,
+        );
+      }
       return;
     }
     if (event.kind !== 'segment' || !event.text.trim()) return;
@@ -450,7 +505,7 @@ export class RecordingArchiveManager {
           join(manifest.dir, manifest.files.markdown),
           `[${formatElapsed(start)} - ${formatElapsed(end)}] [人工修订 @ ${iso}] ${who}：${revisedText}\n\n> 原识别：${originalText}\n\n`,
         );
-      } else {
+      } else if (input.action.kind === 'annotation') {
         const text = cleanAuditText(input.action.text, 10_000);
         appendAndSync(
           join(manifest.dir, manifest.files.jsonl),
@@ -459,6 +514,19 @@ export class RecordingArchiveManager {
         appendAndSync(
           join(manifest.dir, manifest.files.markdown),
           `[${formatElapsed(start)} - ${formatElapsed(end)}] [人工批注 @ ${iso}] ${who}：${text}\n\n`,
+        );
+      } else {
+        const identity = {
+          ...input.action.identity,
+          displayName: cleanAuditText(input.action.identity.displayName ?? '', 200) || undefined,
+        };
+        appendAndSync(
+          join(manifest.dir, manifest.files.jsonl),
+          `${JSON.stringify({ ...base, identity })}\n`,
+        );
+        appendAndSync(
+          join(manifest.dir, manifest.files.markdown),
+          `[${formatElapsed(start)} - ${formatElapsed(end)}] [说话人标注 @ ${iso}] ${who} → ${identity.displayName ?? identity.clusterId}\n\n`,
         );
       }
       return { appended: true };
@@ -544,9 +612,16 @@ export class RecordingArchiveManager {
       speaker: event.speaker,
       inputId: event.source?.inputId,
       source: event.source,
+      speakerIdentity: event.speakerIdentity,
+      utteranceId: event.utteranceId,
+      streamEpoch: event.streamEpoch,
+      words: event.words,
       lang: event.lang,
       text: event.text.trim(),
     };
+    if (event.utteranceId && event.streamEpoch) {
+      this.utteranceRecords.set(`${event.streamEpoch}:${event.utteranceId}`, { run, event });
+    }
     appendAndSync(join(run.manifest.dir, run.manifest.files.jsonl), `${JSON.stringify(record)}\n`);
     appendAndSync(
       join(run.manifest.dir, run.manifest.files.markdown),

@@ -23,6 +23,9 @@ import {
 import { AsrHost } from './asrHost';
 import { FunasrSidecar, parseLocalWsPort } from './funasrSidecar';
 import { SettingsStore, plainCipher, type SecretCipher } from './settings';
+import { SpeakerProfileStore } from './speakerProfiles';
+import { SpeakerEmbeddingHost } from './speakerEmbeddingHost';
+import { SpeakerAttributionService } from './speakerAttribution';
 import { KnowledgeStore } from './knowledge';
 import { SessionStore } from './sessions';
 import { DOC_EXTENSIONS, extractDocText } from './docparse';
@@ -53,6 +56,7 @@ import {
   type RecordingHookResult,
   type RecordingInfo,
   type SettingsPatch,
+  type SpeakerProfileSaveRequest,
   type TranscriptAuditRequest,
   type TranscriptAuditResult,
   type VisionAskPayload,
@@ -102,6 +106,9 @@ function bootstrap(): void {
   let knowledge: KnowledgeStore;
   let sessionStore: SessionStore;
   let recorder: RecordingArchiveManager;
+  let speakerProfiles: SpeakerProfileStore;
+  const speakerEmbeddings = new SpeakerEmbeddingHost();
+  let speakerAttribution: SpeakerAttributionService;
   let osLang: UiLang = 'zh';
   const asr = new AsrHost();
   const audioHelperPath = join(__dirname, '../native/meetingcopilot-audio-capture');
@@ -110,6 +117,7 @@ function bootstrap(): void {
   const sidecar = new FunasrSidecar();
   const codex = new CodexAppServerClient();
   let quitting = false;
+  let shutdownPromise: Promise<void> | null = null;
   let localAsrRecovery: Promise<void> | null = null;
 
   /** main-process strings in the current UI language */
@@ -135,7 +143,7 @@ function bootstrap(): void {
     if (backend === 'local-realtime') {
       // fixed localhost sidecar (auto-spawned); only the model is a choice
       cloud = {
-        baseUrl: 'ws://127.0.0.1:10097',
+        baseUrl: process.env.MC_LOCAL_ASR_URL?.trim() || 'ws://127.0.0.1:10097',
         model: a.localRealtime?.model ?? 'fun-asr-nano',
         apiKey: '',
       };
@@ -333,6 +341,22 @@ function bootstrap(): void {
     // users who never chose a UI language get their OS language (zh → zh, else en)
     osLang = app.getLocale().toLowerCase().startsWith('zh') ? 'zh' : 'en';
     settings = new SettingsStore(join(app.getPath('userData'), 'settings.json'), cipher(), osLang);
+    // Voiceprints are biometric data: unlike API keys, never fall back to the
+    // obfuscating plainCipher when OS-backed encryption is unavailable.
+    speakerProfiles = new SpeakerProfileStore(
+      join(app.getPath('userData'), 'speaker-profiles.json'),
+      safeCipher,
+    );
+    speakerEmbeddings.start(join(app.getPath('userData'), 'models', 'speaker-diarization'));
+    speakerAttribution = new SpeakerAttributionService(
+      speakerEmbeddings,
+      speakerProfiles,
+      (result) => {
+        const event: AsrEvent = { kind: 'speaker-attribution', ...result };
+        recorder.handleAsrEvent(event);
+        win?.webContents.send(IPC.asrEvent, event);
+      },
+    );
     knowledge = new KnowledgeStore(join(app.getPath('userData'), 'knowledge.md'));
     sessionStore = new SessionStore(join(app.getPath('userData'), 'sessions.json'));
     const defaultRecordingDir = join(app.getPath('documents'), 'MeetingCopilot Recordings');
@@ -527,6 +551,7 @@ function bootstrap(): void {
 
     ipcMain.on(IPC.captureStarted, () => {
       console.log('[main] capture started');
+      speakerAttribution.reset();
       capturing = true;
       if (!keepWarmTimer) {
         keepWarmTimer = setInterval(() => {
@@ -549,6 +574,15 @@ function bootstrap(): void {
       return drained;
     });
     ipcMain.handle(IPC.settingsGet, () => publicSettings());
+    ipcMain.handle(IPC.speakerProfilesList, () => speakerProfiles.list());
+    ipcMain.handle(IPC.speakerProfilesSave, (_e, input: SpeakerProfileSaveRequest) => {
+      const profile = speakerProfiles.saveName(input);
+      if (input.clusterId) speakerAttribution.enrollCluster(profile.id, input.clusterId);
+      return profile;
+    });
+    ipcMain.handle(IPC.speakerProfilesDelete, (_e, profileId: string) =>
+      speakerProfiles.delete(profileId),
+    );
     // pull-based replay: renderer asks after subscribing, so instant-ready
     // cloud engines can't race the subscription (stuck "模型加载中" bug)
     ipcMain.handle(IPC.asrReplay, () => ({ ready: asr.lastReady, status: asr.lastStatus }));
@@ -822,9 +856,6 @@ function bootstrap(): void {
           return { runId: payload.recording.runId, status: 'skipped' };
         }
         const requestId = `recording-hook-${payload.recording.runId}`;
-        const reuseThread = settings.data.llm.codex?.reuseThread ?? true;
-        const sessionKey = payload.sessionId || requestId;
-        if (reuseThread && payload.codexThreadId) codexSessionThreads.set(sessionKey, payload.codexThreadId);
         try {
           const expanded = expandRecordingHookPrompt(config.prompt, {
             sessionName: payload.sessionName,
@@ -838,8 +869,8 @@ function bootstrap(): void {
                 payload.jd?.trim() ? `【岗位 JD】\n${payload.jd.trim()}` : '',
               ].filter(Boolean).join('\n\n')
             : '';
-          // Codex is intentionally read-only with tools disabled. Supplying the
-          // final transcript inline keeps the hook deterministic without wider access.
+          // Inline content is authoritative even if the archive root is outside
+          // the workspace; the agent also gets bounded archive access for evidence.
           const transcript = readFileSync(paths.transcriptPath, 'utf8').slice(-120_000);
           const promptParts = [expanded, `【最终逐字稿】\n${transcript}`];
           if (interviewMaterial) promptParts.push(interviewMaterial);
@@ -848,11 +879,10 @@ function bootstrap(): void {
             requestId,
             cwd: settings.data.llm.codex?.cwd ?? '',
             prompt,
-            threadId: reuseThread ? codexSessionThreads.get(sessionKey) : undefined,
+            executionProfile: 'recording-hook',
+            writableRoots: [payload.recording.dir],
             threadName: `MeetingCopilot · ${payload.sessionName.trim() || 'Session'} · 录音完成 · ${new Date(endedAt).toISOString()}`,
-            onThread: (threadId) => {
-              if (reuseThread) codexSessionThreads.set(sessionKey, threadId);
-            },
+            onThread: () => undefined,
             onDelta: () => undefined,
           });
           recorder.finishHook(payload.recording.runId, {
@@ -1104,6 +1134,7 @@ function bootstrap(): void {
       }
       win?.webContents.send(IPC.asrEvent, ev);
     });
+    asr.onSpeakerSample((sample) => speakerAttribution.process(sample));
     void startAsr();
 
     registerHotkeys();
@@ -1115,14 +1146,23 @@ function bootstrap(): void {
     win?.focus();
   });
 
-  app.on('before-quit', () => {
+  app.on('before-quit', (event) => {
+    // Electron does not await async before-quit handlers. Hold the first quit
+    // until owned workers and the detached sidecar have actually exited.
+    if (shutdownPromise) return;
+    event.preventDefault();
     quitting = true;
     globalShortcut.unregisterAll();
-    void asr.stop();
-    void sidecar.stop();
     recorder?.stop();
-    for (const host of appAudioCaptures.values()) void host.stop();
     codex.stop();
+    shutdownPromise = Promise.allSettled([
+      asr.stop(),
+      speakerEmbeddings.stop(),
+      sidecar.stop(),
+      ...[...appAudioCaptures.values()].map((host) => host.stop()),
+    ]).then(() => {
+      app.quit();
+    });
   });
 
   app.on('window-all-closed', () => {

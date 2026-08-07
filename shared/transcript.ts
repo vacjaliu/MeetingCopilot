@@ -1,10 +1,11 @@
 /**
  * Transcript assembly: pure logic, unit-tested.
- * Lesson from Natively: STT can split one sentence into fragments — merge
- * same-speaker segments that arrive close together, capped in length.
+ * STT can split one sentence into fragments, but role/source alone cannot
+ * prove speaker identity. Merge only inside an explicit speaker + utterance
+ * + stream boundary; otherwise preserve atomic segments.
  */
 
-import type { AudioSourceRef } from './protocol';
+import type { AsrSpeakerPart, AsrWordTiming, AudioSourceRef, SpeakerIdentityRef } from './protocol';
 
 export interface TranscriptAnnotation {
   id: string;
@@ -32,6 +33,13 @@ export interface TranscriptSegment {
   speaker?: 'them' | 'me';
   /** source captured with this segment; absent on legacy sessions */
   source?: AudioSourceRef;
+  /** diarization cluster + optional human-approved persistent identity */
+  speakerIdentity?: SpeakerIdentityRef;
+  /** semantic turn identity; required for any automatic text merge */
+  utteranceId?: string;
+  /** ASR connection/process identity; required for any automatic text merge */
+  streamEpoch?: string;
+  words?: AsrWordTiming[];
   /** inline Chinese translation (off-session, user-triggered) */
   translation?: string;
   translating?: boolean;
@@ -83,12 +91,16 @@ export function appendSegment(
   if (!text) return [...list];
 
   const last = list[list.length - 1];
-  // only merge fragments from the SAME speaker (dual-channel: 对方 vs 我);
+  // Only merge fragments with the SAME explicit source + speaker cluster +
+  // utterance + ASR epoch. Legacy/unattributed segments intentionally stay
+  // atomic: multiple remote people all map to `them`, so role alone is never
+  // proof that two pieces belong to the same person.
   // never into a bubble that is translated/translating (译文会与合并后原文错位)
   if (
     last &&
     (last.speaker ?? 'them') === (seg.speaker ?? 'them') &&
     audioSourceKey(last.source) === audioSourceKey(seg.source) &&
+    sameExplicitBoundary(last, seg) &&
     archiveKey(last.archive) === archiveKey(seg.archive) &&
     !last.translation &&
     !last.translating &&
@@ -116,6 +128,125 @@ export function appendSegment(
   const next = [...list, { ...seg, text }];
   if (next.length > opts.maxSegments) next.splice(0, next.length - opts.maxSegments);
   return next;
+}
+
+function sameExplicitBoundary(a: TranscriptSegment, b: TranscriptSegment): boolean {
+  const aCluster = a.speakerIdentity?.clusterId;
+  const bCluster = b.speakerIdentity?.clusterId;
+  return !!aCluster &&
+    aCluster === bCluster &&
+    !!a.utteranceId &&
+    a.utteranceId === b.utteranceId &&
+    !!a.streamEpoch &&
+    a.streamEpoch === b.streamEpoch;
+}
+
+/**
+ * Apply a manual/automatic identity assignment without touching transcript
+ * text, timing, ids, or segment boundaries. This is deliberately separate
+ * from append/merge so relabeling a voice can never mix two people's words.
+ */
+export function assignSpeakerIdentity(
+  list: readonly TranscriptSegment[],
+  segmentIds: readonly number[],
+  identity: SpeakerIdentityRef,
+): TranscriptSegment[] {
+  const ids = new Set(segmentIds);
+  return list.map((segment) =>
+    ids.has(segment.id)
+      ? { ...segment, speakerIdentity: { ...identity } }
+      : segment,
+  );
+}
+
+/**
+ * Apply an asynchronous frame-level attribution. A multi-speaker utterance is
+ * split only when every timed token can be mapped back to the exact transcript
+ * text and to exactly one diarization identity. Any uncertainty preserves the
+ * original atomic text and labels it mixed/unknown instead of guessing.
+ */
+export function applySpeakerAttribution(
+  list: readonly TranscriptSegment[],
+  utteranceId: string,
+  streamEpoch: string,
+  identity: SpeakerIdentityRef,
+  parts?: readonly AsrSpeakerPart[],
+): TranscriptSegment[] {
+  let nextId = nextSegmentId(list);
+  return list.flatMap((segment) => {
+    if (
+      segment.utteranceId !== utteranceId ||
+      segment.streamEpoch !== streamEpoch ||
+      segment.speakerIdentity?.status === 'manual'
+    ) {
+      return [segment];
+    }
+    const split = parts?.length ? splitTimedSegment(segment, parts, () => nextId++) : null;
+    return split ?? [{ ...segment, speakerIdentity: { ...identity } }];
+  });
+}
+
+interface AlignedWord {
+  word: AsrWordTiming;
+  text: string;
+  identity: SpeakerIdentityRef;
+}
+
+export function splitTimedSegment(
+  segment: TranscriptSegment,
+  parts: readonly AsrSpeakerPart[],
+  allocateId: () => number,
+): TranscriptSegment[] | null {
+  if (!segment.words?.length || parts.length === 0) return null;
+  const aligned: AlignedWord[] = [];
+  let cursor = 0;
+  for (const [index, word] of segment.words.entries()) {
+    let token = word.text;
+    if (index === 0) token = token.trimStart();
+    if (!token) return null;
+    const found = segment.text.indexOf(token, cursor);
+    if (found < 0) return null;
+    const midpoint = (word.startTs + word.endTs) / 2;
+    const covering = parts.filter((part) => midpoint >= part.startTs && midpoint <= part.endTs);
+    let selected: AsrSpeakerPart | undefined;
+    if (covering.length === 1) selected = covering[0];
+    else if (covering.length > 1) selected = covering.find((part) => part.identity.overlap);
+    if (!selected) return null;
+    aligned.push({
+      word,
+      text: segment.text.slice(cursor, found + token.length),
+      identity: selected.identity,
+    });
+    cursor = found + token.length;
+  }
+  if (cursor < segment.text.length) {
+    if (aligned.length === 0) return null;
+    aligned[aligned.length - 1].text += segment.text.slice(cursor);
+  }
+
+  const groups: AlignedWord[][] = [];
+  for (const item of aligned) {
+    const last = groups.at(-1);
+    if (last?.[0].identity.clusterId === item.identity.clusterId) last.push(item);
+    else groups.push([item]);
+  }
+  if (groups.length === 0) return null;
+  if (groups.length === 1) {
+    return [{ ...segment, speakerIdentity: { ...groups[0][0].identity } }];
+  }
+  return groups.map((group, index) => ({
+    ...segment,
+    id: index === 0 ? segment.id : allocateId(),
+    text: group.map((item) => item.text).join(''),
+    originalText: group.map((item) => item.text).join(''),
+    speakerIdentity: { ...group[0].identity },
+    utteranceId: `${segment.utteranceId}:speaker-part:${index + 1}`,
+    startTs: group[0].word.startTs,
+    endTs: group.at(-1)!.word.endTs,
+    words: group.map((item) => item.word),
+    translation: undefined,
+    translating: false,
+  }));
 }
 
 function audioSourceKey(source: AudioSourceRef | undefined): string {

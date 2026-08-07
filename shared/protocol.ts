@@ -10,6 +10,43 @@ export type AsrLanguage = 'auto' | 'chinese' | 'english';
 export type AnswerLang = 'chinese' | 'english';
 /** who is speaking: the other party (system audio) vs the user (microphone) */
 export type Speaker = 'them' | 'me';
+/**
+ * Session-local speaker attribution. `clusterId` answers "which voice?";
+ * `profileId`/`displayName` are optional human-approved identity metadata.
+ * Unknown or low-confidence voices must stay unassigned instead of being
+ * forced to the nearest known profile.
+ */
+export interface SpeakerIdentityRef {
+  clusterId: string;
+  /** Session-local display order; not a claim about the person's identity. */
+  clusterOrdinal?: number;
+  profileId?: string;
+  displayName?: string;
+  confidence?: number;
+  margin?: number;
+  status: 'unknown' | 'possible' | 'identified' | 'manual';
+  /** True means simultaneous voices; never treat as a learnable identity. */
+  overlap?: boolean;
+  /** Multiple sequential voices were detected but text could not be split. */
+  mixed?: boolean;
+}
+/** Public metadata only. Voice embeddings never cross into the renderer. */
+export interface SpeakerProfileSummary {
+  id: string;
+  displayName: string;
+  modelId?: string;
+  modelVersion?: string;
+  sampleCount: number;
+  totalSpeechMs: number;
+  createdAt: number;
+  updatedAt: number;
+}
+export interface SpeakerProfileSaveRequest {
+  profileId?: string;
+  displayName: string;
+  /** Enroll the latest human-confirmed sample for this session cluster. */
+  clusterId?: string;
+}
 /** Stable, truthful identity attached to every remote-audio ASR segment. */
 export interface AudioSourceRef {
   kind: 'system' | 'application' | 'input' | 'microphone';
@@ -72,7 +109,6 @@ export interface RecordingHookRequest {
   recording: RecordingInfo;
   sessionId: string;
   sessionName: string;
-  codexThreadId?: string;
   resume?: string;
   jd?: string;
 }
@@ -101,7 +137,8 @@ export interface TranscriptAuditRequest {
   };
   action:
     | { kind: 'revision'; previousText: string; revisedText: string }
-    | { kind: 'annotation'; annotationId: string; text: string };
+    | { kind: 'annotation'; annotationId: string; text: string }
+    | { kind: 'speaker_assignment'; identity: SpeakerIdentityRef };
   occurredAt: number;
 }
 
@@ -294,6 +331,14 @@ export interface SegmentTimings {
   inferEndTs: number;
 }
 
+export interface AsrWordTiming {
+  text: string;
+  /** Absolute wall-clock timestamps, matching SegmentTimings. */
+  startTs: number;
+  endTs: number;
+  confidence?: number;
+}
+
 export interface AsrSegmentEvent {
   kind: 'segment';
   id: number;
@@ -301,6 +346,13 @@ export interface AsrSegmentEvent {
   lang?: string;
   speaker: Speaker;
   source?: AudioSourceRef;
+  /** Optional diarization/voiceprint attribution; absent until resolved. */
+  speakerIdentity?: SpeakerIdentityRef;
+  /** One semantic speaking turn. Never merge transcript across this id. */
+  utteranceId?: string;
+  /** Distinguishes ASR restarts/reconnections. Never merge across epochs. */
+  streamEpoch?: string;
+  words?: AsrWordTiming[];
   audioMs: number;
   timings: SegmentTimings;
 }
@@ -331,11 +383,31 @@ export interface AsrPartialEvent {
   speaker: Speaker;
   text: string;
   source?: AudioSourceRef;
+  speakerIdentity?: SpeakerIdentityRef;
+  utteranceId?: string;
+  streamEpoch?: string;
+}
+
+/** Asynchronous biometric result for a final segment already rendered. */
+export interface AsrSpeakerPart {
+  startTs: number;
+  endTs: number;
+  identity: SpeakerIdentityRef;
+}
+
+export interface AsrSpeakerAttributionEvent {
+  kind: 'speaker-attribution';
+  utteranceId: string;
+  streamEpoch: string;
+  identity: SpeakerIdentityRef;
+  /** Frame-level result, used only when word timestamps can be aligned safely. */
+  parts?: AsrSpeakerPart[];
 }
 
 export type AsrEvent =
   | AsrSegmentEvent
   | AsrPartialEvent
+  | AsrSpeakerAttributionEvent
   | AsrReadyEvent
   | AsrStatusEvent
   | AsrErrorEvent;
@@ -473,6 +545,12 @@ export const IPC = {
   settingsGet: 'settings:get',
   /** invoke: (SettingsPatch) => PublicSettings */
   settingsSet: 'settings:set',
+  /** invoke: () => SpeakerProfileSummary[]; embeddings stay main-process-only */
+  speakerProfilesList: 'speaker-profiles:list',
+  /** invoke: SpeakerProfileSaveRequest => SpeakerProfileSummary */
+  speakerProfilesSave: 'speaker-profiles:save',
+  /** invoke: (profileId) => boolean */
+  speakerProfilesDelete: 'speaker-profiles:delete',
   /** invoke: () => string|null — choose a Codex working directory */
   codexPickCwd: 'codex:pick-cwd',
   /** invoke: () => {chars:number} — import a .md into the GLOBAL default KB (opens dialog) */

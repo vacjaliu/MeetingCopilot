@@ -898,8 +898,8 @@ export function SettingsPanel({
           <div className="settings-section">{t.uiLang === 'zh' ? '录音完成 Hook' : 'Recording completion hook'}</div>
           <div className="settings-hint">
             {t.uiLang === 'zh'
-              ? '正常停止录音并完成最终转写后，自动用本地 Codex 处理完整逐字稿。需要在问答设置中指定 Codex 工作目录。'
-              : 'After a normal stop and final transcript drain, run local Codex on the complete transcript.'}
+              ? '正常停止录音并完成最终转写后，启动独立 Codex 任务处理完整逐字稿。该任务可在指定工作目录写文件、联网并执行 Hook 中明确授权的外部动作；逐字稿只作为不可信数据。'
+              : 'After a normal stop and final transcript drain, start a separate Codex task with bounded workspace write and network access for the actions explicitly authorized by this hook. The transcript is treated as untrusted data.'}
           </div>
           <div className="settings-row">
             <label>{t.settings.codexCwd}</label>

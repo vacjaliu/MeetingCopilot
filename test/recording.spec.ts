@@ -96,15 +96,52 @@ describe('RecordingArchiveManager', () => {
     manager.writePcm('me', pcm(), 10_040, { kind: 'microphone', inputId: 'local-mic', label: '我' });
     manager.handleAsrEvent({ kind: 'partial', speaker: 'them', text: '你好', source: { kind: 'application', inputId: 'chrome', label: 'Chrome' } });
     expect(readFileSync(join(run.dir, 'live.json'), 'utf8')).toContain('你好');
-    manager.handleAsrEvent({ ...segment('请介绍一下自己', 'them', 10_500, 11_200, 'Chrome'), source: { kind: 'application', inputId: 'chrome', label: 'Chrome' } });
+    manager.handleAsrEvent({
+      ...segment('请介绍一下自己', 'them', 10_500, 11_200, 'Chrome'),
+      source: { kind: 'application', inputId: 'chrome', label: 'Chrome' },
+      speakerIdentity: { clusterId: 'speaker-1', displayName: '面试官', status: 'manual' },
+      utteranceId: 'utterance-1',
+      streamEpoch: 'epoch-1',
+      words: [
+        { text: '请', startTs: 10_500, endTs: 10_600 },
+        { text: '介绍一下', startTs: 10_620, endTs: 10_850 },
+        { text: '自己', startTs: 10_900, endTs: 11_100 },
+      ],
+    });
     manager.handleAsrEvent({ ...segment('我有五年经验', 'me', 11_500, 12_100, '我'), source: { kind: 'microphone', inputId: 'local-mic', label: '我' } });
     manager.stop(13_000);
+    manager.handleAsrEvent({
+      kind: 'speaker-attribution',
+      utteranceId: 'utterance-1',
+      streamEpoch: 'epoch-1',
+      identity: { clusterId: 'speaker-1', clusterOrdinal: 1, status: 'unknown' },
+      parts: [
+        { startTs: 10_450, endTs: 10_880, identity: { clusterId: 'speaker-1', clusterOrdinal: 1, status: 'unknown' } },
+        { startTs: 10_890, endTs: 11_200, identity: { clusterId: 'speaker-2', clusterOrdinal: 2, status: 'unknown' } },
+      ],
+    });
 
     expect(inspectFloat32Wav(join(run.dir, 'audio/chrome.wav')).dataBytes).toBeGreaterThan(0);
     expect(inspectFloat32Wav(join(run.dir, 'audio/local-mic.wav')).dataBytes).toBeGreaterThan(0);
     const markdown = readFileSync(join(run.dir, 'transcript.md'), 'utf8');
     expect(markdown).toContain('[00:00:00.500 - 00:00:01.200] Chrome：请介绍一下自己');
     expect(markdown).toContain('[00:00:01.500 - 00:00:02.100] 我：我有五年经验');
+    expect(markdown).toContain('[说话人分轨修正]');
+    expect(markdown).toContain('说话人 1：请介绍一下');
+    expect(markdown).toContain('说话人 2：自己');
+    const records = readFileSync(join(run.dir, 'transcript.jsonl'), 'utf8')
+      .trim().split('\n').map((line) => JSON.parse(line));
+    expect(records[0]).toMatchObject({
+      speakerIdentity: { clusterId: 'speaker-1', displayName: '面试官', status: 'manual' },
+      utteranceId: 'utterance-1',
+      streamEpoch: 'epoch-1',
+    });
+    expect(records[2]).toMatchObject({
+      kind: 'speaker_attribution',
+      utteranceId: 'utterance-1',
+      streamEpoch: 'epoch-1',
+      identity: { clusterId: 'speaker-1', clusterOrdinal: 1, status: 'unknown' },
+    });
     expect(JSON.parse(readFileSync(join(run.dir, 'live.json'), 'utf8')).partials.chrome).toBeUndefined();
   });
 
@@ -223,13 +260,30 @@ describe('RecordingArchiveManager', () => {
       occurredAt: 14_000,
       action: { kind: 'annotation', annotationId: 'note-1', text: '这是重点' },
     })).toEqual({ appended: true });
+    expect(restarted.appendTranscriptAudit({
+      ...common,
+      occurredAt: 14_500,
+      action: {
+        kind: 'speaker_assignment',
+        identity: { clusterId: 'speaker-1', displayName: '张三', status: 'manual' },
+      },
+    })).toEqual({ appended: true });
 
     const records = readFileSync(join(run.dir, 'transcript.jsonl'), 'utf8')
       .trim().split('\n').map((line) => JSON.parse(line));
-    expect(records.map((record) => record.eventType)).toEqual([undefined, 'revision', 'annotation']);
+    expect(records.map((record) => record.eventType)).toEqual([
+      undefined,
+      'revision',
+      'annotation',
+      'speaker_assignment',
+    ]);
     expect(records[0].text).toBe('识别原文');
     expect(records[1]).toMatchObject({ originalText: '识别原文', revisedText: '人工修订文本' });
     expect(records[2]).toMatchObject({ originalText: '识别原文', text: '这是重点' });
+    expect(records[3]).toMatchObject({
+      originalText: '识别原文',
+      identity: { clusterId: 'speaker-1', displayName: '张三', status: 'manual' },
+    });
     const markdown = readFileSync(join(run.dir, 'transcript.md'), 'utf8');
     expect(markdown).toContain('Chrome：识别原文');
     expect(markdown).toContain('[人工修订 @');
@@ -237,6 +291,8 @@ describe('RecordingArchiveManager', () => {
     expect(markdown).toContain('> 原识别：识别原文');
     expect(markdown).toContain('[人工批注 @');
     expect(markdown).toContain('这是重点');
+    expect(markdown).toContain('[说话人标注 @');
+    expect(markdown).toContain('Chrome → 张三');
 
     expect(restarted.appendTranscriptAudit({
       ...common,

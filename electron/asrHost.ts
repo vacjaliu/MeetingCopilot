@@ -22,9 +22,20 @@ export interface AsrHostOptions {
   cloud?: { baseUrl: string; model: string; apiKey: string };
 }
 
+export interface SpeakerAudioSample {
+  speaker: 'them' | 'me';
+  source?: AudioSourceRef;
+  utteranceId: string;
+  streamEpoch: string;
+  speechMs: number;
+  speechStartTs: number;
+  pcm: Float32Array;
+}
+
 export class AsrHost {
   private child: Electron.UtilityProcess | null = null;
   private listeners = new Set<(ev: AsrEvent) => void>();
+  private speakerSampleListeners = new Set<(sample: SpeakerAudioSample) => void>();
   /** replayed to late-attaching windows */
   lastReady: AsrEvent | null = null;
   lastStatus: AsrEvent | null = null;
@@ -34,6 +45,11 @@ export class AsrHost {
   onEvent(cb: (ev: AsrEvent) => void): () => void {
     this.listeners.add(cb);
     return () => this.listeners.delete(cb);
+  }
+
+  onSpeakerSample(cb: (sample: SpeakerAudioSample) => void): () => void {
+    this.speakerSampleListeners.add(cb);
+    return () => this.speakerSampleListeners.delete(cb);
   }
 
   private emit(ev: AsrEvent): void {
@@ -68,6 +84,10 @@ export class AsrHost {
             lang: msg.lang,
             speaker: msg.speaker,
             source: msg.source,
+            speakerIdentity: msg.speakerIdentity,
+            utteranceId: msg.utteranceId,
+            streamEpoch: msg.streamEpoch,
+            words: msg.words,
             audioMs: msg.audioMs,
             timings: {
               speechStartTs: msg.speechStartTs,
@@ -80,6 +100,9 @@ export class AsrHost {
           break;
         case 'partial':
           this.emit({ kind: 'partial', speaker: msg.speaker, text: msg.text, source: msg.source });
+          break;
+        case 'speaker-sample':
+          for (const listener of this.speakerSampleListeners) listener(msg);
           break;
         case 'status':
           this.emit({ kind: 'status', state: msg.state, queuedSegments: msg.queuedSegments });

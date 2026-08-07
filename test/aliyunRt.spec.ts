@@ -114,4 +114,58 @@ describe('streamWatchdogReason', () => {
     await expect(error).resolves.toContain('ws closed unexpectedly (1011: test disconnect)');
     await new Promise<void>((resolve) => server.close(() => resolve()));
   });
+
+  it('propagates final word timestamps from the local sidecar contract', async () => {
+    const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+    await new Promise<void>((resolve) => server.once('listening', resolve));
+    const address = server.address();
+    if (typeof address === 'string' || !address) throw new Error('missing test server address');
+    server.on('connection', (socket) => {
+      socket.on('message', (raw, isBinary) => {
+        if (isBinary) return;
+        const request = JSON.parse(raw.toString());
+        if (request.header.action === 'finish-task') {
+          socket.send(JSON.stringify({ header: { event: 'task-finished', task_id: request.header.task_id } }));
+          return;
+        }
+        socket.send(JSON.stringify({ header: { event: 'task-started', task_id: request.header.task_id } }));
+        socket.send(JSON.stringify({
+          header: { event: 'result-generated', task_id: request.header.task_id },
+          payload: { output: { sentence: {
+            begin_time: 100,
+            end_time: 500,
+            text: '你好',
+            sentence_end: true,
+            words: [
+              { text: '你', start_ms: 120, end_ms: 200, confidence: 0.9 },
+              { text: '好', start_ms: 260, end_ms: 340, confidence: 0.8 },
+            ],
+          } } },
+        }));
+      });
+    });
+    const engine = await AliyunRealtimeEngine.load({
+      baseUrl: `ws://127.0.0.1:${address.port}`,
+      model: 'test',
+      apiKey: '',
+    });
+    let live: ReturnType<typeof engine.openSession> | undefined;
+    const sentence = new Promise<Parameters<Parameters<typeof engine.openSession>[0]['onSentence']>[0]>((resolve) => {
+      live = engine.openSession({
+        onPartial: () => undefined,
+        onSentence: resolve,
+        onError: () => undefined,
+      });
+      live.push(new Float32Array(1_600));
+    });
+    await expect(sentence).resolves.toMatchObject({
+      text: '你好',
+      words: [
+        { text: '你', startMs: 120, endMs: 200, confidence: 0.9 },
+        { text: '好', startMs: 260, endMs: 340, confidence: 0.8 },
+      ],
+    });
+    await live?.close();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
 });

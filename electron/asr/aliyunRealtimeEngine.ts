@@ -56,6 +56,7 @@ interface ServerEvent {
         text?: string;
         heartbeat?: boolean;
         sentence_end?: boolean;
+        words?: { text?: string; start_ms?: number; end_ms?: number; confidence?: number }[];
       };
     };
   };
@@ -170,7 +171,17 @@ class AliyunRtSession implements StreamingSession {
         const text = (s.text ?? '').trim();
         if (!text) return;
         if (s.sentence_end) {
-          this.cb.onSentence({ text, beginMs: s.begin_time ?? 0, endMs: s.end_time ?? 0 });
+          const words = s.words?.flatMap((word) =>
+            typeof word.text === 'string' && Number.isFinite(word.start_ms) && Number.isFinite(word.end_ms)
+              ? [{
+                  text: word.text,
+                  startMs: Number(word.start_ms),
+                  endMs: Number(word.end_ms),
+                  ...(Number.isFinite(word.confidence) ? { confidence: Number(word.confidence) } : {}),
+                }]
+              : [],
+          );
+          this.cb.onSentence({ text, beginMs: s.begin_time ?? 0, endMs: s.end_time ?? 0, words });
         } else {
           this.cb.onPartial(text);
         }

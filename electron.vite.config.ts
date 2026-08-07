@@ -11,6 +11,7 @@ export default defineConfig({
         input: {
           index: resolve(__dirname, 'electron/main.ts'),
           asrWorker: resolve(__dirname, 'electron/asr/worker.ts'),
+          speakerEmbeddingWorker: resolve(__dirname, 'electron/speakerEmbeddingWorker.ts'),
         },
       },
     },
