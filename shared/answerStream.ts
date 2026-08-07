@@ -14,6 +14,7 @@ export function applyAnswerEvent(
       if (turn.id !== event.requestId || turn.status !== 'streaming') return turn;
       sessionChanged = true;
       changed = true;
+      if (event.kind === 'progress') return { ...turn, thinking: (turn.thinking ?? '') + event.text };
       if (event.kind === 'delta') return { ...turn, text: turn.text + event.text };
       if (event.kind === 'done') {
         return { ...turn, text: event.text || turn.text, status: 'done' as const, error: undefined };
@@ -21,7 +22,10 @@ export function applyAnswerEvent(
       if (event.kind === 'cancelled') {
         return { ...turn, status: 'done' as const, error: undefined };
       }
-      return { ...turn, status: 'error' as const, error: event.message };
+      if (event.kind === 'error') {
+        return { ...turn, status: 'error' as const, error: event.message };
+      }
+      return turn;
     });
     return sessionChanged ? { ...session, turns } : session;
   });

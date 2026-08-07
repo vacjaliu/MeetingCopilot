@@ -418,6 +418,8 @@ export interface StoredTurn {
   id: string;
   kind: 'segment' | 'continuous' | 'free' | 'translate' | 'vision' | 'hook';
   label: string;
+  /** User-visible Codex reasoning summaries/commentary; never raw chain-of-thought. */
+  thinking?: string;
   text: string;
   status: 'streaming' | 'done' | 'error';
   error?: string;
@@ -492,6 +494,7 @@ export interface VisionAskPayload {
 }
 
 export type LlmEvent =
+  | { requestId: string; kind: 'progress'; text: string }
   | { requestId: string; kind: 'delta'; text: string }
   | { requestId: string; kind: 'thread'; threadId: string }
   | { requestId: string; kind: 'done'; text: string }

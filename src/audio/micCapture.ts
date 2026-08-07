@@ -5,6 +5,7 @@
  */
 import type { AudioSourceRef } from '../../shared/protocol';
 import { inputAudioSource } from '../../shared/audioSource';
+import { shouldFallbackToDefaultInput } from '../../shared/captureError';
 
 export class MicCapture {
   private ctx: AudioContext | null = null;
@@ -22,15 +23,24 @@ export class MicCapture {
   ): Promise<AudioSourceRef> {
     if (this.ctx) throw new Error('audio input is already being captured');
     const processing = options.audioProcessing ?? true;
-    const constraints: MediaStreamConstraints = {
+    const audioConstraints = (selectedDeviceId?: string): MediaStreamConstraints => ({
       audio: {
-        ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
+        ...(selectedDeviceId ? { deviceId: { exact: selectedDeviceId } } : {}),
         echoCancellation: processing,
         noiseSuppression: processing,
         autoGainControl: processing,
       },
-    };
-    const stream = await navigator.mediaDevices.getUserMedia(constraints);
+    });
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia(audioConstraints(deviceId));
+    } catch (error) {
+      // Device ids can change after reconnecting a headset or changing the OS
+      // audio setup. Missing saved devices fall back to the current default;
+      // permission denials and other failures remain visible to the user.
+      if (!shouldFallbackToDefaultInput(error, deviceId)) throw error;
+      stream = await navigator.mediaDevices.getUserMedia(audioConstraints());
+    }
     const track = stream.getAudioTracks()[0];
     if (!track) {
       for (const t of stream.getTracks()) t.stop();

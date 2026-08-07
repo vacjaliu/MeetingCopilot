@@ -811,6 +811,7 @@ function bootstrap(): void {
             codexSessionThreads.set(sessionKey, threadId);
             sendEv({ requestId: payload.requestId, kind: 'thread', threadId });
           },
+          onProgress: (text) => sendEv({ requestId: payload.requestId, kind: 'progress', text }),
           onDelta: (text) => sendEv({ requestId: payload.requestId, kind: 'delta', text }),
         }),
       );

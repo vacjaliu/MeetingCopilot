@@ -69,7 +69,13 @@ class FakeTransport implements CodexTransport {
       this.notify('item/agentMessage/delta', {
         ...base,
         itemId: `commentary-${turnId}`,
-        delta: 'internal reasoning',
+        delta: 'checking workspace',
+      });
+      this.notify('item/reasoning/summaryTextDelta', {
+        ...base,
+        itemId: `reasoning-${turnId}`,
+        summaryIndex: 0,
+        delta: 'evaluating evidence',
       });
       this.notify('item/started', {
         ...base,
@@ -116,10 +122,11 @@ class FakeTransport implements CodexTransport {
 }
 
 describe('CodexAppServerClient', () => {
-  it('creates a persistent named thread, streams only final answer text, and resumes it', async () => {
+  it('creates a persistent named thread, streams progress separately from final answers, and resumes it', async () => {
     const transport = new FakeTransport();
     const client = new CodexAppServerClient(() => transport);
     const deltas: string[] = [];
+    const progress: string[] = [];
     const threadIds: string[] = [];
 
     const first = await client.answer({
@@ -129,6 +136,7 @@ describe('CodexAppServerClient', () => {
       imageUrls: ['data:image/png;base64,abc'],
       threadName: 'MeetingCopilot · Interview',
       onThread: (id) => threadIds.push(id),
+      onProgress: (text) => progress.push(text),
       onDelta: (text) => deltas.push(text),
     });
     const second = await client.answer({
@@ -138,6 +146,7 @@ describe('CodexAppServerClient', () => {
       threadId: first.threadId,
       threadName: 'MeetingCopilot · Renamed interview',
       onThread: (id) => threadIds.push(id),
+      onProgress: (text) => progress.push(text),
       onDelta: (text) => deltas.push(text),
     });
 
@@ -145,6 +154,12 @@ describe('CodexAppServerClient', () => {
     expect(second).toEqual({ threadId: 'thread-1', text: 'answer 2' });
     expect(threadIds).toEqual(['thread-1', 'thread-1']);
     expect(deltas).toEqual(['answer ', '1', 'answer ', '2']);
+    expect(progress).toEqual([
+      'checking workspace',
+      '\n\nevaluating evidence',
+      'checking workspace',
+      '\n\nevaluating evidence',
+    ]);
 
     const methods = transport.requests.map((request) => request.method);
     expect(methods).toEqual([
@@ -169,6 +184,14 @@ describe('CodexAppServerClient', () => {
     expect((start?.params as Record<string, unknown>).developerInstructions).toContain(
       'load and use the selected skills',
     );
+    expect((start?.params as Record<string, unknown>).developerInstructions).toContain(
+      'concise commentary updates',
+    );
+    const initialize = transport.requests.find((request) => request.method === 'initialize');
+    expect(
+      ((initialize?.params as Record<string, unknown>).capabilities as Record<string, unknown>)
+        .optOutNotificationMethods,
+    ).not.toContain('item/reasoning/summaryTextDelta');
     const firstTurn = transport.requests.find((request) => request.method === 'turn/start');
     expect(firstTurn?.params).toMatchObject({
       input: [

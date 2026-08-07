@@ -39,6 +39,7 @@ import { SettingsPanel } from './components/SettingsPanel';
 import { StatusBar } from './components/StatusBar';
 import { AnswerSession, type AnswerTurn } from './components/AnswerSession';
 import { I18nProvider, getDict, type Dict } from './i18n';
+import { captureErrorDetail } from '../shared/captureError';
 
 export interface AsrUiState {
   phase: 'loading' | 'ready' | 'error';
@@ -562,7 +563,7 @@ export function App() {
         }
         started += 1;
       } catch (error) {
-        const message = `${input.label}：${(error as Error).message}`;
+        const message = `${input.label}：${captureErrorDetail(error)}`;
         window.mc.warnRecording(message, input.id);
         setRecordingNotice(message);
       }
@@ -577,9 +578,12 @@ export function App() {
     if (!cfg || previous === 'recording' || previous === 'starting') return;
     const inputs = cfg.audio.inputs.filter((input) => input.enabled);
     if (!inputs.length) {
-      setAsr((s) => ({ ...s, lastError: '请先在设置中启用至少一个音频输入' }));
+      setRecordingNotice('请先在设置中启用至少一个音频输入');
       return;
     }
+    // A new attempt owns the capture notice. ASR engine errors remain in
+    // asr.lastError and are never confused with stale input-start failures.
+    setRecordingNotice(null);
     setCaptureStarting(true);
     setCaptureState('starting');
     captureStateRef.current = 'starting';
@@ -614,8 +618,8 @@ export function App() {
       await stopInputCaptures();
       if (archiveStarted && previous !== 'paused') await window.mc.stopRecording({ error: (error as Error).message });
       if (previous !== 'paused') activeRecordingRef.current = null;
-      const message = tRef.current.app.captureStartFail((error as Error).message);
-      setAsr((s) => ({ ...s, lastError: message }));
+      const message = tRef.current.app.captureStartFail(captureErrorDetail(error));
+      setRecordingNotice(message);
       setCaptureState(previous === 'paused' ? 'paused' : 'idle');
       captureStateRef.current = previous === 'paused' ? 'paused' : 'idle';
     } finally {

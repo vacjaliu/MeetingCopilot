@@ -25,6 +25,18 @@ describe('answer stream reducer', () => {
     expect(second[1]).toBe(initial[1]);
   });
 
+  it('keeps Codex progress separate from answer text', () => {
+    const initial = [session('s', 'req')];
+    const thinking = applyAnswerEvent(initial, { requestId: 'req', kind: 'progress', text: '正在核对资料' });
+    const answered = applyAnswerEvent(thinking, { requestId: 'req', kind: 'delta', text: '最终回答' });
+    expect(answered[0].turns[0]).toMatchObject({
+      thinking: '正在核对资料',
+      text: '最终回答',
+      status: 'streaming',
+    });
+    expect(answerEventIsTerminal({ requestId: 'req', kind: 'progress', text: '继续检查' })).toBe(false);
+  });
+
   it('reconciles done text without duplicating streamed content', () => {
     const streamed = applyAnswerEvent([session('s', 'req')], { requestId: 'req', kind: 'delta', text: '完整回答' });
     const done = applyAnswerEvent(streamed, { requestId: 'req', kind: 'done', text: '完整回答' });

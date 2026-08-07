@@ -780,6 +780,32 @@ body {
   white-space: nowrap;
 }
 
+.turn-thinking {
+  margin: 5px 0 7px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--text-muted);
+}
+
+.turn-thinking summary {
+  cursor: pointer;
+  font-size: 11px;
+  color: var(--accent-text);
+  user-select: none;
+}
+
+.turn-thinking-body {
+  margin-top: 5px;
+  padding-top: 5px;
+  border-top: 1px solid var(--turn-border);
+  font-size: 11px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+}
+
 /* answer body follows ui.fontScale (P0-3); the transcript pane stays 13px */
 .turn-body {
   font-size: var(--answer-font-size);

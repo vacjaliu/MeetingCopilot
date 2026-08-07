@@ -9,6 +9,7 @@ export interface AnswerTurn {
   id: string;
   kind: TurnKind;
   label: string;
+  thinking?: string;
   text: string;
   status: 'streaming' | 'done' | 'error';
   error?: string;
@@ -242,12 +243,20 @@ export function AnswerSession({
                   </button>
                 )}
               </div>
+              {turn.thinking && (
+                <details className="turn-thinking" open={turn.status === 'streaming' ? true : undefined}>
+                  <summary>
+                    {turn.status === 'streaming' ? t.answer.thinkingActive : t.answer.thinkingSummary}
+                  </summary>
+                  <div className="turn-thinking-body">{turn.thinking}</div>
+                </details>
+              )}
               <div className="turn-body">
                 {turn.status === 'error' ? (
                   <span className="answer-error">{turn.error}</span>
                 ) : (
                   <>
-                    {turn.text || (turn.kind === 'vision' ? t.answer.visionWaiting : t.answer.genWaiting)}
+                    {turn.text || (!turn.thinking && (turn.kind === 'vision' ? t.answer.visionWaiting : t.answer.genWaiting))}
                     {turn.status === 'streaming' && <span className="cursor">▍</span>}
                   </>
                 )}
