@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { conversationListLabel, deriveConversationTitle } from '../shared/sessionPresentation';
-import { RECORDING_CONTROL_TEXT, recordingPrimaryLabel } from '../shared/recordingPresentation';
+import {
+  RECORDING_CONTROL_TEXT,
+  recordingNoticeForPhase,
+  recordingPrimaryLabel,
+} from '../shared/recordingPresentation';
 import { ANSWER_FONT_SIZE_PX, answerFontSize } from '../shared/typography';
 
 describe('conversation presentation', () => {
@@ -20,6 +24,12 @@ describe('conversation presentation', () => {
     ]);
     expect(RECORDING_CONTROL_TEXT.zh.pauseTitle).toBe('暂停录制不会触发结束后的自定义动作。');
     expect(RECORDING_CONTROL_TEXT.zh.stopTitle).toBe('停止录制，触发结束后的自定义动作。');
+  });
+
+  it('clears the draining notice after pause/stop finalization settles', () => {
+    expect(recordingNoticeForPhase('draining')).toBe('等待最终转写…');
+    expect(recordingNoticeForPhase('settled')).toBeNull();
+    expect(recordingNoticeForPhase('hook')).toBe('Codex 处理中…');
   });
 
   it('keeps the default answer body aligned with the 13px transcript body', () => {

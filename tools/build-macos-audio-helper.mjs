@@ -19,7 +19,7 @@ try {
 
 const result = spawnSync('xcrun', [
   'swiftc', '-parse-as-library', '-O',
-  '-framework', 'ScreenCaptureKit', '-framework', 'AVFoundation', '-framework', 'CoreMedia',
+  '-framework', 'AppKit', '-framework', 'AudioToolbox', '-framework', 'AVFoundation', '-framework', 'CoreAudio',
   '-Xlinker', '-sectcreate', '-Xlinker', '__TEXT', '-Xlinker', '__info_plist', '-Xlinker', plist,
   source, '-o', output,
 ], { cwd: root, stdio: 'inherit' });

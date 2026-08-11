@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
+  FunasrSidecar,
   parseLocalWsPort,
   pythonCandidates,
   resolvePython,
@@ -67,5 +68,20 @@ describe('macOS sidecar portability', () => {
       pid: -42,
       signal: 'SIGINT',
     });
+  });
+
+  it('synchronously reaps an owned sidecar during an unexpected main-process exit', () => {
+    const sidecar = new FunasrSidecar();
+    const kill = vi.spyOn(process, 'kill').mockImplementation(() => true);
+    (sidecar as unknown as { proc: { pid: number; kill: () => boolean } }).proc = {
+      pid: 42,
+      kill: () => true,
+    };
+
+    sidecar.stopNow();
+    expect(kill).toHaveBeenCalledWith(-42, 'SIGINT');
+    sidecar.stopNow();
+    expect(kill).toHaveBeenCalledTimes(1);
+    kill.mockRestore();
   });
 });

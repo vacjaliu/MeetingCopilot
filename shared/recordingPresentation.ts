@@ -1,4 +1,5 @@
 export type RecordingCaptureState = 'idle' | 'starting' | 'recording' | 'paused';
+export type RecordingNoticePhase = 'draining' | 'settled' | 'hook';
 
 export const RECORDING_CONTROL_TEXT = {
   zh: {
@@ -25,4 +26,11 @@ export const RECORDING_CONTROL_TEXT = {
 
 export function recordingPrimaryLabel(state: RecordingCaptureState, lang: 'zh' | 'en'): string {
   return RECORDING_CONTROL_TEXT[lang][state];
+}
+
+/** Transient recording notices must clear once archive finalization settles. */
+export function recordingNoticeForPhase(phase: RecordingNoticePhase): string | null {
+  if (phase === 'draining') return '等待最终转写…';
+  if (phase === 'hook') return 'Codex 处理中…';
+  return null;
 }

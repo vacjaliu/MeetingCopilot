@@ -26,6 +26,7 @@ First start downloads the model(s) from ModelScope (China-direct).
 """
 import argparse
 import asyncio
+from collections import deque
 import json
 import logging
 import sys
@@ -34,6 +35,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 from funasr_device import run_with_device_fallback
+from funasr_memory import InferenceMemoryGuard
 from funasr_safety import collapse_degenerate_repetition, extract_timed_words, merge_stream_text
 
 logging.basicConfig(level=logging.INFO, format="[funasr-local] %(message)s", stream=sys.stderr)
@@ -62,7 +64,9 @@ NANO_MODEL_ID = "FunAudioLLM/Fun-ASR-Nano-2512"
 # one worker: serialize inference across sessions (them/me)
 _executor = ThreadPoolExecutor(max_workers=1)
 _models = {"stream": None, "oneshot": None}
-_infer_ms: list = []  # rolling per-call latency
+_infer_ms = deque(maxlen=10)  # bounded rolling per-call latency
+_infer_count = 0
+_memory_guard = InferenceMemoryGuard.from_env()
 
 
 def _load_models(model_arg: str, device: str, torch):
@@ -125,15 +129,30 @@ def pick_mode(requested_model: str) -> str:
 
 
 def _timed(fn):
+    global _infer_count
     t0 = time.perf_counter()
     out = fn()
     ms = (time.perf_counter() - t0) * 1000
     _infer_ms.append(ms)
-    if len(_infer_ms) % 10 == 0:
-        recent = _infer_ms[-10:]
+    _infer_count += 1
+    if _infer_count % 10 == 0:
+        recent = list(_infer_ms)
         log.info("infer latency last10: avg=%.0fms min=%.0fms max=%.0fms",
                  sum(recent) / len(recent), min(recent), max(recent))
     return out
+
+
+def _cleanup_after_inference(torch):
+    stats = _memory_guard.after_inference(torch)
+    if stats and stats.calls % 20 == 0:
+        log.info(
+            "memory cleanup calls=%d gc=%d malloc_released=%.1fMB mps=%s cuda=%s",
+            stats.calls,
+            stats.collected,
+            stats.malloc_released / (1024 * 1024),
+            stats.mps_cleared,
+            stats.cuda_cleared,
+        )
 
 
 def _text_of(res) -> str:
@@ -154,15 +173,38 @@ def _infer_oneshot(pcm: np.ndarray) -> str:
     import torch
 
     tensor = torch.from_numpy(np.ascontiguousarray(pcm))
-    return _text_of(_timed(lambda: _models["oneshot"].generate(input=tensor, batch_size=1)))
+    result = None
+    try:
+        with torch.inference_mode():
+            result = _timed(lambda: _models["oneshot"].generate(input=tensor, batch_size=1))
+        return _text_of(result)
+    finally:
+        del result
+        del tensor
+        _cleanup_after_inference(torch)
 
 
 def _infer_oneshot_result(pcm: np.ndarray) -> dict:
     import torch
 
     tensor = torch.from_numpy(np.ascontiguousarray(pcm))
-    result = _timed(lambda: _models["oneshot"].generate(input=tensor, batch_size=1))
-    return result[0] if result and isinstance(result, list) else {}
+    result = None
+    try:
+        with torch.inference_mode():
+            result = _timed(lambda: _models["oneshot"].generate(input=tensor, batch_size=1))
+        if not result or not isinstance(result, list):
+            return {}
+        first = result[0]
+        # Keep only the serializable fields consumed by the sidecar.  Do not
+        # let upstream meta/tensor objects escape into the long-lived session.
+        return {
+            "text": first.get("text", ""),
+            "timestamps": [dict(item) for item in first.get("timestamps", []) if isinstance(item, dict)],
+        }
+    finally:
+        del result
+        del tensor
+        _cleanup_after_inference(torch)
 
 
 class Session:

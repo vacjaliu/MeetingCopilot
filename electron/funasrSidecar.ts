@@ -197,4 +197,32 @@ export class FunasrSidecar {
       }
     }
   }
+
+  /**
+   * Last-resort synchronous cleanup for an unexpected Electron main-process
+   * exit. Normal quits use stop() above and wait for the child to unwind; this
+   * prevents a detached, multi-gigabyte Python sidecar becoming an orphan when
+   * the dev runner or main process exits before the async quit path completes.
+   */
+  stopNow(): void {
+    const p = this.proc;
+    this.proc = null;
+    this.modelArg = null;
+    if (!p?.pid) return;
+    const plan = sidecarStopPlan(process.platform, p.pid);
+    try {
+      if (plan.kind === 'command') {
+        const killer = spawn(plan.file, plan.args, { windowsHide: true, detached: true });
+        killer.unref();
+      } else {
+        process.kill(plan.pid, plan.signal);
+      }
+    } catch {
+      try {
+        p.kill('SIGTERM');
+      } catch {
+        /* process already exited */
+      }
+    }
+  }
 }

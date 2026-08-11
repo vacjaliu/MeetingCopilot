@@ -115,6 +115,7 @@ function bootstrap(): void {
   const appAudioLister = new AppAudioCaptureHost(audioHelperPath, () => undefined);
   const appAudioCaptures = new Map<string, AppAudioCaptureHost>();
   const sidecar = new FunasrSidecar();
+  process.once('exit', () => sidecar.stopNow());
   const codex = new CodexAppServerClient();
   let quitting = false;
   let shutdownPromise: Promise<void> | null = null;

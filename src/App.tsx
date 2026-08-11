@@ -23,7 +23,7 @@ import {
 } from '../shared/transcript';
 import { answerTurnLabel, shouldAutoAnswer } from '../shared/answerOrigin';
 import { selectInterviewMaterials } from '../shared/sceneContext';
-import { recordingPrimaryLabel } from '../shared/recordingPresentation';
+import { recordingNoticeForPhase, recordingPrimaryLabel } from '../shared/recordingPresentation';
 import { deriveConversationTitle } from '../shared/sessionPresentation';
 import { answerFontSize } from '../shared/typography';
 import {
@@ -630,7 +630,7 @@ export function App() {
   const pauseCapture = useCallback(async () => {
     if (captureStateRef.current !== 'recording') return;
     await stopInputCaptures();
-    setRecordingNotice('等待最终转写…');
+    setRecordingNotice(recordingNoticeForPhase('draining'));
     await window.mc.captureStopped();
     const info = await window.mc.pauseRecording();
     if (info) {
@@ -638,12 +638,13 @@ export function App() {
     }
     setCaptureState('paused');
     captureStateRef.current = 'paused';
+    setRecordingNotice(recordingNoticeForPhase('settled'));
   }, [stopInputCaptures]);
 
   const stopCapture = useCallback(async () => {
     if (captureStateRef.current === 'idle') return;
     await stopInputCaptures();
-    setRecordingNotice('等待最终转写…');
+    setRecordingNotice(recordingNoticeForPhase('draining'));
     await window.mc.captureStopped();
     const info = await window.mc.stopRecording();
     if (info) {
@@ -652,6 +653,7 @@ export function App() {
     activeRecordingRef.current = null;
     setCaptureState('idle');
     captureStateRef.current = 'idle';
+    setRecordingNotice(recordingNoticeForPhase('settled'));
     const cfg = settingsRef.current;
     if (!info || info.status !== 'stopped' || !cfg?.recording.codexHook?.enabled) return;
     const session = sessionsRef.current.find((item) => item.id === info.sessionId);
@@ -664,7 +666,7 @@ export function App() {
       text: '',
       status: 'streaming',
     });
-    setRecordingNotice('Codex 处理中…');
+    setRecordingNotice(recordingNoticeForPhase('hook'));
     const material = currentMaterial();
     try {
       const result = await window.mc.runRecordingHook({
