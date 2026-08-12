@@ -8,8 +8,8 @@ import type { AsrWordTiming, AudioSourceRef, SpeakerIdentityRef } from '../../sh
 
 export interface WorkerInit {
   type: 'init';
-  /** 'local' = Whisper turbo on-device; 'cloud' = OpenAI-compatible ASR API; 'cloud-realtime' = WebSocket streaming ASR */
-  backend: 'local' | 'cloud' | 'cloud-realtime';
+  /** 'doubao-ime' is the unofficial, keyless Doubao Input Method cloud protocol. */
+  backend: 'local' | 'cloud' | 'cloud-realtime' | 'doubao-ime';
   modelsDir: string;
   modelId: string;
   /** ONNX Runtime execution providers, in preference order */
@@ -17,6 +17,7 @@ export interface WorkerInit {
   language: 'auto' | string;
   /** cloud ASR provider (required when backend === 'cloud' | 'cloud-realtime') */
   cloud?: { baseUrl: string; model: string; apiKey: string };
+  doubaoIme?: { credentialPath: string };
 }
 
 export interface WorkerPcm {

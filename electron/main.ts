@@ -161,12 +161,16 @@ function bootstrap(): void {
       backend: (backend === 'local-realtime' ? 'cloud-realtime' : backend) as
         | 'local'
         | 'cloud'
-        | 'cloud-realtime',
+        | 'cloud-realtime'
+        | 'doubao-ime',
       modelsDir: a.modelsDir ?? join(app.getPath('userData'), 'models'),
       modelId: MODEL_ID,
       ep: whisperExecutionProvidersForPlatform(process.platform),
       language: a.language,
       cloud,
+      doubaoIme: backend === 'doubao-ime'
+        ? { credentialPath: join(app.getPath('userData'), 'doubao-ime', 'credentials.json') }
+        : undefined,
     };
   }
 

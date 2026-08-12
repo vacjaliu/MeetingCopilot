@@ -150,6 +150,15 @@ describe('SettingsStore', () => {
     expect(s2.getPublic().asr.localRealtime.model).toBe('paraformer-zh-streaming');
   });
 
+  it('round-trips the keyless unofficial Doubao Input Method backend', () => {
+    const s = new SettingsStore(file, fakeCipher);
+    s.applyPatch({ asr: { backend: 'doubao-ime' } });
+    const reloaded = new SettingsStore(file, fakeCipher);
+    expect(reloaded.data.asr.backend).toBe('doubao-ime');
+    expect(reloaded.getPublic().asr.backend).toBe('doubao-ime');
+    expect(reloaded.getPublic().asr.realtime.apiKeySet).toBe(false);
+  });
+
   it('stores a nested cloud ASR provider + key, round-trips, and never leaks it', () => {
     const s1 = new SettingsStore(file, fakeCipher);
     s1.applyPatch({
@@ -162,6 +171,27 @@ describe('SettingsStore', () => {
     expect(s2.data.asr.backend).toBe('cloud');
     expect(s2.data.asr.cloud?.model).toBe('mimo-v2.5-asr');
     expect(s2.getCloudAsrApiKey()).toBe('sk-mimo');
+  });
+
+  it('encrypts the Doubao realtime key without exposing it to the renderer', () => {
+    const s = new SettingsStore(file, fakeCipher);
+    s.applyPatch({
+      asr: {
+        backend: 'cloud-realtime',
+        realtime: {
+          baseUrl: 'wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async',
+          model: 'volc.seedasr.sauc.duration',
+          apiKey: 'doubao-secret',
+        },
+      },
+    });
+    expect(s.getRealtimeAsrApiKey()).toBe('doubao-secret');
+    expect(s.getPublic().asr.realtime).toMatchObject({
+      model: 'volc.seedasr.sauc.duration',
+      apiKeySet: true,
+    });
+    expect(JSON.stringify(s.getPublic())).not.toContain('doubao-secret');
+    expect(readFileSync(file, 'utf8')).not.toContain('doubao-secret');
   });
 
   it('cloud patch does not clobber sibling asr fields', () => {

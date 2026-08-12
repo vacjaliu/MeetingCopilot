@@ -185,8 +185,9 @@ export interface SettingsFile {
     modelsDir?: string;
     /** 'local-realtime' = FunASR streaming via the auto-spawned local sidecar;
      * 'local' = whisper turbo on-device; 'cloud' = OpenAI-compatible ASR API;
-     * 'cloud-realtime' = remote WebSocket streaming (e.g. Aliyun fun-asr-realtime) */
-    backend?: 'local' | 'cloud' | 'cloud-realtime' | 'local-realtime';
+     * 'cloud-realtime' = supported remote WebSocket APIs (Doubao / Aliyun);
+     * 'doubao-ime' = unofficial keyless Doubao Input Method cloud protocol */
+    backend?: 'local' | 'cloud' | 'cloud-realtime' | 'local-realtime' | 'doubao-ime';
     /** cloud ASR provider (used when backend === 'cloud') */
     cloud?: {
       baseUrl?: string;
@@ -196,8 +197,9 @@ export interface SettingsFile {
     /** streaming cloud ASR provider (used when backend === 'cloud-realtime');
      * separate slot so switching backends never clobbers the other's config */
     realtime?: {
-      /** wss:// endpoint, e.g. wss://{ws}.cn-beijing.maas.aliyuncs.com/api-ws/v1/inference */
+      /** Provider WebSocket endpoint. */
       baseUrl?: string;
+      /** Provider model name, or Doubao X-Api-Resource-Id. */
       model?: string;
       apiKeyEnc?: string;
     };
@@ -255,7 +257,7 @@ export interface PublicSettings {
   asr: {
     language: AsrLanguage;
     modelsDir?: string;
-    backend: 'local' | 'cloud' | 'cloud-realtime' | 'local-realtime';
+    backend: 'local' | 'cloud' | 'cloud-realtime' | 'local-realtime' | 'doubao-ime';
     cloud: { baseUrl?: string; model?: string; apiKeySet: boolean };
     realtime: { baseUrl?: string; model?: string; apiKeySet: boolean };
     localRealtime: { model?: string };
@@ -291,7 +293,7 @@ export interface SettingsPatch {
   vision?: { provider?: AnswerProvider; baseUrl?: string; model?: string; proxyUrl?: string; apiKey?: string };
   asr?: {
     language?: AsrLanguage;
-    backend?: 'local' | 'cloud' | 'cloud-realtime' | 'local-realtime';
+    backend?: 'local' | 'cloud' | 'cloud-realtime' | 'local-realtime' | 'doubao-ime';
     cloud?: { baseUrl?: string; model?: string; apiKey?: string };
     realtime?: { baseUrl?: string; model?: string; apiKey?: string };
     localRealtime?: { model?: string };

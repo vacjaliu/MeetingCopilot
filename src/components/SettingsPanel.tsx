@@ -59,6 +59,12 @@ const CLOUD_ASR_PRESETS: { zh: string; en: string; baseUrl: string; model: strin
 /** cloud streaming presets (backend 'cloud-realtime'; local streaming is its own backend) */
 const REALTIME_ASR_PRESETS: { zh: string; en: string; baseUrl: string; model: string }[] = [
   {
+    zh: '豆包语音 2.0（双向流式优化版）',
+    en: 'Doubao Speech 2.0 (optimized duplex streaming)',
+    baseUrl: 'wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async',
+    model: 'volc.seedasr.sauc.duration',
+  },
+  {
     zh: '阿里云 fun-asr-realtime（中英双优，逐字丝滑）',
     en: 'Aliyun fun-asr-realtime (great zh+en, word-by-word)',
     baseUrl: 'wss://dashscope.aliyuncs.com/api-ws/v1/inference',
@@ -134,7 +140,7 @@ export function SettingsPanel({
   const [visionModel, setVisionModel] = useState(settings.vision.model ?? '');
   const [visionApiKey, setVisionApiKey] = useState('');
   const [visionProxy, setVisionProxy] = useState(settings.vision.proxyUrl ?? '');
-  const [asrBackend, setAsrBackend] = useState<'local' | 'cloud' | 'cloud-realtime' | 'local-realtime'>(
+  const [asrBackend, setAsrBackend] = useState<'local' | 'cloud' | 'cloud-realtime' | 'local-realtime' | 'doubao-ime'>(
     settings.asr.backend,
   );
   const [cloudBaseUrl, setCloudBaseUrl] = useState(settings.asr.cloud.baseUrl ?? '');
@@ -565,7 +571,7 @@ export function SettingsPanel({
         <select
           value={asrBackend}
           onChange={(e) =>
-            setAsrBackend(e.target.value as 'local' | 'cloud' | 'cloud-realtime' | 'local-realtime')
+            setAsrBackend(e.target.value as 'local' | 'cloud' | 'cloud-realtime' | 'local-realtime' | 'doubao-ime')
           }
         >
           <optgroup label={t.settings.asrLocalGroup}>
@@ -576,8 +582,14 @@ export function SettingsPanel({
             <option value="cloud-realtime">{t.settings.asrCloudRealtime}</option>
             <option value="cloud">{t.settings.asrCloudSeg}</option>
           </optgroup>
+          <optgroup label={t.settings.asrExperimentalGroup}>
+            <option value="doubao-ime">{t.settings.asrDoubaoIme}</option>
+          </optgroup>
         </select>
       </div>
+      {asrBackend === 'doubao-ime' && (
+        <div className="settings-hint">{t.settings.asrDoubaoImeHint}</div>
+      )}
       {asrBackend === 'local-realtime' && (
         <div className="settings-row">
           <label>{t.settings.localRtModel}</label>
@@ -671,7 +683,7 @@ export function SettingsPanel({
               type="password"
               value={rtApiKey}
               onChange={(e) => setRtApiKey(e.target.value)}
-              placeholder={settings.asr.realtime.apiKeySet ? t.settings.keyKeepPlaceholder : 'sk-…'}
+              placeholder={settings.asr.realtime.apiKeySet ? t.settings.keyKeepPlaceholder : ''}
             />
           </div>
         </>

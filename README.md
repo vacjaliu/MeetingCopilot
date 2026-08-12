@@ -31,7 +31,7 @@ Live transcription of the other side · first-person teleprompter answers · cap
 ## Features
 
 - 🎧 **Hears the other side directly — no meeting bot.** Windows captures system loopback audio. On macOS you can capture the full system mix or isolate one running app (Chrome, QQ, Zoom, and so on) with the bundled local ScreenCaptureKit helper; BlackHole remains an input-device fallback. An independent microphone channel transcribes your own voice separately.
-- ⚡ **Streaming ASR with 4 switchable backends** — local FunASR streaming (default: free, private; the Python sidecar is auto-spawned and reaped by the app), local Whisper turbo (offline fallback, DirectML GPU), Alibaba Cloud `fun-asr-realtime` (word-by-word cloud streaming), MiMo per-segment. Live gray partial subtitles appear while speech is still in progress.
+- ⚡ **Streaming ASR with switchable backends** — local FunASR streaming (default: free, private; the Python sidecar is auto-spawned and reaped by the app), local Whisper turbo (offline fallback, DirectML GPU), the unofficial keyless Doubao Input Method protocol, the official Doubao Speech 2.0 API, Alibaba Cloud `fun-asr-realtime`, and MiMo per-segment. Live gray partial subtitles appear while speech is still in progress.
 - 💾 **Crash-tolerant audio + timecoded transcript archives** — Start records separate aligned 16 kHz tracks for the other party and your microphone by default, while continuously checkpointing JSONL, Markdown, and live partials. Interrupted WAV headers are repaired and marked recovered on the next launch.
 - 🌍 **Bilingual (zh / en) out of the box** — the ASR detects Chinese↔English switches automatically mid-meeting, with no settings to touch; one click on the answer-language toggle (`A:EN`) and the teleprompter output flips to English too. Built for English interviews and code-switching conversations.
 - 🌐 **Fully English or Chinese interface** — every label, tooltip, dialog and status message is available in both languages. Switch under *Settings → Appearance → UI Language*; first launch follows your OS language automatically. UI language and answer language are independent, so you can run an English UI while reading Chinese answers, or vice versa.
@@ -70,7 +70,7 @@ Live transcription of the other side · first-person teleprompter answers · cap
 | LLM | Any OpenAI-compatible API key — DeepSeek recommended (fast, cheap, prefix caching) |
 | Local streaming ASR *(default)* | Python 3.10/3.11 with `funasr` + `torch`; CUDA, Apple MPS, or CPU fallback |
 | Local Whisper *(offline fallback)* | `whisper-large-v3-turbo` ONNX weights; DirectML on Windows, CPU elsewhere |
-| Cloud ASR *(optional)* | Alibaba Cloud DashScope API key, or a MiMo key |
+| Cloud ASR *(optional)* | Doubao Speech, Alibaba Cloud DashScope, or MiMo API key |
 
 ## Quick Start
 
@@ -111,6 +111,8 @@ each OS has its own guide under its own directory:
 |---|---|---|---|---|
 | **Local FunASR streaming** *(default)* | ~1.2–1.8 s | free | ✅ fully local | `Fun-ASR-Nano` (zh+en, punctuation) or `paraformer` true streaming (zh-only, snappier subtitles) |
 | Local Whisper turbo | ~2 s on supported Windows GPUs | free | ✅ fully local | DirectML on Windows; CPU fallback elsewhere |
+| Doubao Input Method protocol *(unofficial)* | realtime | currently no API key | cloud | anonymous registration + short-lived credentials; unsupported and may break |
+| Doubao Speech 2.0 | live character streaming | usage / concurrency | cloud | optimized duplex streaming plus second-pass final recognition |
 | Aliyun `fun-asr-realtime` | best | pay-per-use | cloud | word-by-word streaming, server-side punctuation |
 | MiMo per-segment | ~1 s/seg | pay-per-use | cloud | simple per-utterance cloud ASR |
 
@@ -133,6 +135,8 @@ Place [`onnx-community/whisper-large-v3-turbo-ONNX`](https://huggingface.co/onnx
 
 ### Cloud
 
+- **Doubao Input Method protocol (unofficial; no API key)**: select it directly in Settings. First use emulates anonymous device registration, caches short-lived credentials under the app's `userData/doubao-ime/credentials.json` (`0700` directory, `0600` file), then transcribes through the input method's WebSocket + Protobuf + Opus cloud path. It does not call a local API in the installed input method app. This reverse-engineered/community protocol is unsupported, may stop being free or working, may be unsuitable for production use, and sends audio to Doubao cloud.
+- **Doubao Speech 2.0**: select the optimized duplex preset and enter the API Key from the new Volcengine console. The preset uses `wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async` and the duration-billed Resource ID `volc.seedasr.sauc.duration`; use `volc.seedasr.sauc.concurrent` for the concurrency SKU. See the [official Volcengine protocol documentation](https://www.volcengine.com/docs/6561/1354869).
 - **Aliyun DashScope**: endpoint `wss://dashscope.aliyuncs.com/api-ws/v1/inference`, model `fun-asr-realtime` or `paraformer-realtime-v2`.
 - **MiMo**: `https://api.xiaomimimo.com/v1`, model `mimo-v2.5-asr`.
 

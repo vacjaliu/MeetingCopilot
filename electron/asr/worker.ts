@@ -21,6 +21,8 @@ import {
 } from './engine';
 import { CloudAsrEngine } from './cloudEngine';
 import { AliyunRealtimeEngine } from './aliyunRealtimeEngine';
+import { DoubaoRealtimeEngine, isDoubaoRealtimeConfig } from './doubaoRealtimeEngine';
+import { DoubaoImeEngine } from './doubaoImeEngine';
 import { LanguageRouter, type LidResult } from './langRouter';
 import type { WorkerInit, WorkerInMessage, WorkerOutMessage } from './contract';
 import type { AudioSourceRef } from '../../shared/protocol';
@@ -148,10 +150,16 @@ setInterval(() => {
 async function handleInit(init: WorkerInit): Promise<void> {
   try {
     language = init.language;
-    if (init.backend === 'cloud-realtime') {
+    if (init.backend === 'doubao-ime') {
+      if (!init.doubaoIme) throw new Error('豆包输入法 ASR 未配置');
+      engine = await DoubaoImeEngine.load(init.doubaoIme);
+      post({ type: 'ready', loadMs: 0, warmMs: 0, ep: engine.ep, gpuSuspect: false });
+    } else if (init.backend === 'cloud-realtime') {
       if (!init.cloud) throw new Error('云端流式 ASR 未配置');
-      engine = await AliyunRealtimeEngine.load(init.cloud);
-      post({ type: 'ready', loadMs: 0, warmMs: 0, ep: 'cloud-rt', gpuSuspect: false });
+      engine = isDoubaoRealtimeConfig(init.cloud)
+        ? await DoubaoRealtimeEngine.load(init.cloud)
+        : await AliyunRealtimeEngine.load(init.cloud);
+      post({ type: 'ready', loadMs: 0, warmMs: 0, ep: engine.ep, gpuSuspect: false });
     } else if (init.backend === 'cloud') {
       if (!init.cloud) throw new Error('云端 ASR 未配置');
       engine = await CloudAsrEngine.load(init.cloud);

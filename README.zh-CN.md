@@ -31,7 +31,7 @@
 ## 功能亮点
 
 - 🎧 **直接听对方的声音，不进会**：Windows 采集系统回环音频；macOS 可采集全部系统声音，也可通过内置的本地 ScreenCaptureKit 辅助程序精确隔离一个正在运行的应用（Chrome、QQ、Zoom 等），BlackHole 仍可作为输入设备回退。麦克风为独立通道，可单独转录你自己的发言。
-- ⚡ **流式转录，四种后端随心切**：本地 FunASR 流式（默认，免费且隐私，Python 引擎由应用自动拉起回收）· 本地 Whisper turbo（离线兜底，DirectML GPU）· 阿里云 `fun-asr-realtime`（云端逐字流式）· MiMo 按段。说话中即出灰色实时字幕。
+- ⚡ **流式转录，多种后端随心切**：本地 FunASR 流式（默认，免费且隐私，Python 引擎由应用自动拉起回收）· 本地 Whisper turbo（离线兜底，DirectML GPU）· 豆包输入法非官方协议（免 key）· 豆包语音 2.0 官方 API · 阿里云 `fun-asr-realtime` · MiMo 按段。说话中即出灰色实时字幕。
 - 💾 **录音与带时间逐字稿实时存盘**：点「开始」默认同时录制对方和我的独立 16 kHz 音轨，并持续写入 JSONL、Markdown 和实时 partial 检查点。两个 WAV 共用同一时间轴；应用异常退出后会修复 WAV 头并标记恢复状态。
 - 🌍 **中英双语开箱即用**：一场会里中英夹着说，转录自动识别语言切换，不用动任何设置；答案语言点一下 `答:EN` 就切成英文提词，照样贴合你的简历——外企英文面试直接用。
 - 🌐 **界面中英文一键切换**：按钮、提示、对话框、状态栏全部有中英两套文案，在 *设置 → 外观 → 界面语言* 里切换；首次启动自动跟随系统语言。界面语言与答案语言互相独立——可以英文界面配中文答案，反之亦然。
@@ -70,7 +70,7 @@
 | 大模型 | 任意 OpenAI 兼容 API key——推荐 DeepSeek（快、便宜、带前缀缓存） |
 | 本地流式转录（默认） | Python 3.10/3.11 + `funasr` + `torch`；支持 CUDA、Apple MPS 或 CPU 回退 |
 | 本地 Whisper（离线兜底） | `whisper-large-v3-turbo` ONNX 权重；Windows 用 DirectML，其他平台用 CPU |
-| 云端转录（可选） | 阿里云百炼（DashScope）key，或 MiMo key |
+| 云端转录（可选） | 豆包语音 API Key、阿里云百炼（DashScope）key，或 MiMo key |
 
 ## 快速开始
 
@@ -110,6 +110,8 @@ npm start          # 跨平台；Windows 也可使用 start.bat
 |---|---|---|---|---|
 | **本地 FunASR 流式**（默认） | ~1.2–1.8 s | 免费 | ✅ 完全本地 | `Fun-ASR-Nano`（中英双优+标点）或 `paraformer` 真流式（纯中文，字幕更跟手） |
 | 本地 Whisper turbo | Windows 支持的 GPU 上约 2 s | 免费 | ✅ 完全本地 | Windows 用 DirectML；其他平台 CPU 回退 |
+| 豆包输入法协议（非官方） | 实时流式 | 当前免 API Key | 云端 | 匿名设备注册 + 短期凭据；非官方、可能随时失效 |
+| 豆包语音 2.0 | 实时逐字 | 按量 / 并发 | 云端 | 优化双向流式 + 二遍识别，兼顾实时字幕和最终准确率 |
 | 阿里云 `fun-asr-realtime` | 最佳 | 按量 | 云端 | 逐字流式，服务端断句带标点 |
 | MiMo 按段 | ~1 s/段 | 按量 | 云端 | 简单的按句云端转录 |
 
@@ -128,6 +130,8 @@ Python 装在别处时，设置环境变量 `MC_FUNASR_PYTHON` 指向完整路�
 
 ### 云端
 
+- **豆包输入法协议（非官方、免 API Key）**：设置中直接选择即可。首次启用会模拟匿名设备注册，把短期凭据缓存到应用 `userData/doubao-ime/credentials.json`（目录权限 `0700`、文件权限 `0600`），然后通过豆包输入法的 WebSocket + Protobuf + Opus 云端链路转写。它不会调用已安装输入法 App 的本地 API；协议来自逆向分析和社区实现，不受官方支持，不保证长期免费、稳定或合规适用于生产，音频会发送到豆包云端。
+- **豆包语音 2.0**：在设置中选择“豆包语音 2.0（双向流式优化版）”，填入新版火山引擎控制台生成的 API Key。预设地址为 `wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async`，小时版 Resource ID 为 `volc.seedasr.sauc.duration`；若购买的是并发版，改为 `volc.seedasr.sauc.concurrent`。协议与鉴权说明见[火山引擎官方文档](https://www.volcengine.com/docs/6561/1354869)。
 - **阿里云百炼**：地址 `wss://dashscope.aliyuncs.com/api-ws/v1/inference`，模型 `fun-asr-realtime` 或 `paraformer-realtime-v2`。
 - **MiMo**：`https://api.xiaomimimo.com/v1`，模型 `mimo-v2.5-asr`。
 

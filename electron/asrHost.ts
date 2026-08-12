@@ -14,12 +14,13 @@ import type { WorkerInMessage, WorkerOutMessage } from './asr/contract';
 import type { AsrEvent, AudioSourceRef } from '../shared/protocol';
 
 export interface AsrHostOptions {
-  backend: 'local' | 'cloud' | 'cloud-realtime';
+  backend: 'local' | 'cloud' | 'cloud-realtime' | 'doubao-ime';
   modelsDir: string;
   modelId: string;
   ep: ('dml' | 'cpu')[];
   language: 'auto' | string;
   cloud?: { baseUrl: string; model: string; apiKey: string };
+  doubaoIme?: { credentialPath: string };
 }
 
 export interface SpeakerAudioSample {
@@ -133,6 +134,7 @@ export class AsrHost {
       ep: opts.ep,
       language: opts.language,
       cloud: opts.cloud,
+      doubaoIme: opts.doubaoIme,
     });
   }
 
