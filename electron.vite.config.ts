@@ -21,7 +21,10 @@ export default defineConfig({
     plugins: [externalizeDepsPlugin()],
     build: {
       rollupOptions: {
-        input: { index: resolve(__dirname, 'electron/preload.ts') },
+        input: {
+          index: resolve(__dirname, 'electron/preload.ts'),
+          region: resolve(__dirname, 'electron/region/preload.ts'),
+        },
       },
     },
   },

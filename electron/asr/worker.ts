@@ -13,16 +13,12 @@ import { parentPort as threadPort } from 'worker_threads';
 import { randomUUID } from 'crypto';
 import { VadSegmenter } from './vad';
 import {
-  WhisperEngine,
   isJunkTranscript,
   isStreamingEngine,
   type AsrEngine,
   type StreamingSession,
 } from './engine';
-import { CloudAsrEngine } from './cloudEngine';
-import { AliyunRealtimeEngine } from './aliyunRealtimeEngine';
-import { DoubaoRealtimeEngine, isDoubaoRealtimeConfig } from './doubaoRealtimeEngine';
-import { DoubaoImeEngine } from './doubaoImeEngine';
+import { createDefaultAsrBackendRegistry } from './backendRegistry';
 import { LanguageRouter, type LidResult } from './langRouter';
 import type { WorkerInit, WorkerInMessage, WorkerOutMessage } from './contract';
 import type { AudioSourceRef } from '../../shared/protocol';
@@ -65,6 +61,7 @@ const KEEPWARM_IDLE_MS = 45_000;
 const KEEPWARM_CHECK_MS = 15_000;
 
 let engine: AsrEngine | null = null;
+const backendRegistry = createDefaultAsrBackendRegistry();
 interface InputState {
   key: string;
   speaker: Channel;
@@ -150,28 +147,10 @@ setInterval(() => {
 async function handleInit(init: WorkerInit): Promise<void> {
   try {
     language = init.language;
-    if (init.backend === 'doubao-ime') {
-      if (!init.doubaoIme) throw new Error('豆包输入法 ASR 未配置');
-      engine = await DoubaoImeEngine.load(init.doubaoIme);
-      post({ type: 'ready', loadMs: 0, warmMs: 0, ep: engine.ep, gpuSuspect: false });
-    } else if (init.backend === 'cloud-realtime') {
-      if (!init.cloud) throw new Error('云端流式 ASR 未配置');
-      engine = isDoubaoRealtimeConfig(init.cloud)
-        ? await DoubaoRealtimeEngine.load(init.cloud)
-        : await AliyunRealtimeEngine.load(init.cloud);
-      post({ type: 'ready', loadMs: 0, warmMs: 0, ep: engine.ep, gpuSuspect: false });
-    } else if (init.backend === 'cloud') {
-      if (!init.cloud) throw new Error('云端 ASR 未配置');
-      engine = await CloudAsrEngine.load(init.cloud);
-      post({ type: 'ready', loadMs: 0, warmMs: 0, ep: 'cloud', gpuSuspect: false });
-    } else {
-      const eng = await WhisperEngine.load({ modelsDir: init.modelsDir, modelId: init.modelId, ep: init.ep });
-      engine = eng;
-      const warmMs = await eng.warmup();
-      // GPU encoder warm pass is ~120 ms; multi-second warm means CPU fallback.
-      const gpuSuspect = init.ep.includes('dml') && warmMs > 4000;
-      post({ type: 'ready', loadMs: eng.loadMs, warmMs, ep: eng.ep, gpuSuspect });
-      // live partials only for the local GPU engine (cloud = per-call cost)
+    const loaded = await backendRegistry.load(init);
+    engine = loaded.engine;
+    post({ type: 'ready', ...loaded.ready });
+    if (loaded.localPartials) {
       localPartials = true;
       for (const state of inputStates.values()) state.vad.setPartialInterval(PARTIAL_INTERVAL_MS);
     }

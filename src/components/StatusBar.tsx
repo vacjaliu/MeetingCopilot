@@ -1,4 +1,4 @@
-import type { AsrUiState, HudStats } from '../App';
+import type { AsrUiState, HudStats } from '../appViewModel';
 import type { RecordingInfo } from '../../shared/protocol';
 import { useT } from '../i18n';
 

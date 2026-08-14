@@ -1,16 +1,9 @@
 import {
-  closeSync,
   existsSync,
-  fsyncSync,
   mkdirSync,
-  openSync,
   realpathSync,
   readFileSync,
-  readdirSync,
-  renameSync,
-  statSync,
   writeFileSync,
-  writeSync,
 } from 'fs';
 import { basename, join } from 'path';
 import type {
@@ -25,72 +18,17 @@ import type {
 } from '../../shared/protocol';
 import { Float32WavWriter, repairFloat32Wav } from './wavWriter';
 import { splitTimedSegment } from '../../shared/transcript';
+import { appendAndSync, writeJsonAtomic } from './archiveFs';
+import type {
+  ArchiveIndex,
+  RecordingHookAuditPatch,
+  RecordingManifest,
+  RecordingRun,
+  RecordingStart,
+} from './archiveModel';
+import { recoverIncompleteRecordings } from './archiveRecovery';
 
-export interface RecordingStart {
-  sessionId: string;
-  sessionName: string;
-  startedAt?: number;
-  rootDir?: string;
-  inputs?: AudioInputConfig[];
-  hookEnabled?: boolean;
-}
-
-export interface RecordingHookAuditPatch {
-  status?: 'disabled' | 'pending' | 'running' | 'succeeded' | 'failed';
-  startedAt?: number;
-  endedAt?: number;
-  threadId?: string;
-  transcriptPath?: string;
-  manifestPath?: string;
-  error?: string;
-}
-
-interface RecordingManifest extends RecordingInfo {
-  version: 2;
-  sessionId: string;
-  sessionName: string;
-  files: {
-    audioDir: 'audio';
-    jsonl: 'transcript.jsonl';
-    markdown: 'transcript.md';
-    live: 'live.json';
-  };
-  inputs: Record<string, {
-    file: string;
-    label: string;
-    role: Speaker;
-    kind: AudioInputConfig['kind'];
-    deviceId?: string;
-    appBundleId?: string;
-    source?: AudioSourceRef;
-    status: 'pending' | 'active' | 'failed' | 'stopped';
-    error?: string;
-  }>;
-  pauses: { startedAt: number; endedAt?: number }[];
-  hook: {
-    enabled: boolean;
-    status: 'disabled' | 'pending' | 'running' | 'succeeded' | 'failed';
-    startedAt?: number;
-    endedAt?: number;
-    threadId?: string;
-    transcriptPath?: string;
-    manifestPath?: string;
-    error?: string;
-  };
-  updatedAt: number;
-}
-
-interface Run {
-  manifest: RecordingManifest;
-  writers: Map<string, Float32WavWriter>;
-  partials: Record<string, { text: string; speaker: Speaker; source?: AudioSourceRef; updatedAt: number }>;
-  pausedAt?: number;
-}
-
-interface ArchiveIndex {
-  version: 1;
-  recordings: Record<string, { dir: string; sessionId: string }>;
-}
+export type { RecordingHookAuditPatch, RecordingStart } from './archiveModel';
 
 const LATE_SEGMENT_TOLERANCE_MS = 3000;
 
@@ -123,22 +61,6 @@ function safeInputId(value: string): string {
   return value.trim().replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'audio';
 }
 
-function writeJsonAtomic(path: string, value: unknown): void {
-  const temp = `${path}.tmp`;
-  writeFileSync(temp, JSON.stringify(value, null, 2), 'utf8');
-  renameSync(temp, path);
-}
-
-function appendAndSync(path: string, text: string): void {
-  const fd = openSync(path, 'a');
-  try {
-    writeSync(fd, text, undefined, 'utf8');
-    fsyncSync(fd);
-  } finally {
-    closeSync(fd);
-  }
-}
-
 function displaySpeaker(speaker: Speaker, source?: AudioSourceRef): string {
   if (source?.label?.trim()) return source.label.trim();
   if (speaker === 'me') return '我';
@@ -147,9 +69,9 @@ function displaySpeaker(speaker: Speaker, source?: AudioSourceRef): string {
 }
 
 export class RecordingArchiveManager {
-  private current: Run | null = null;
-  private readonly runs: Run[] = [];
-  private readonly utteranceRecords = new Map<string, { run: Run; event: AsrSegmentEvent }>();
+  private current: RecordingRun | null = null;
+  private readonly runs: RecordingRun[] = [];
+  private readonly utteranceRecords = new Map<string, { run: RecordingRun; event: AsrSegmentEvent }>();
   private readonly indexPath: string;
 
   constructor(private readonly defaultRootDir: string) {
@@ -219,7 +141,7 @@ export class RecordingArchiveManager {
     );
     writeFileSync(join(dir, manifest.files.jsonl), '', 'utf8');
     writeJsonAtomic(join(dir, manifest.files.live), { updatedAt: startedAt, partials: {} });
-    const run: Run = {
+    const run: RecordingRun = {
       manifest,
       writers,
       partials: {},
@@ -539,43 +461,8 @@ export class RecordingArchiveManager {
   }
 
   recoverIncomplete(rootDir = this.defaultRootDir): RecordingInfo[] {
-    if (!existsSync(rootDir)) return [];
-    const recovered: RecordingInfo[] = [];
     const index = this.readIndex();
-    let indexDirty = false;
-    for (const manifestPath of findManifests(rootDir)) {
-      try {
-        const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as RecordingManifest;
-        if (manifest.version === 2 && manifest.runId && manifest.sessionId) {
-          index.recordings[manifest.runId] = { dir: manifest.dir, sessionId: manifest.sessionId };
-          indexDirty = true;
-        }
-        if (manifest.status !== 'recording') continue;
-        if (manifest.version === 2 && manifest.inputs) {
-          for (const input of Object.values(manifest.inputs)) repairFloat32Wav(join(manifest.dir, input.file));
-        } else {
-          const legacy = manifest as unknown as { dir: string; files: { them: string; me: string } };
-          repairFloat32Wav(join(legacy.dir, legacy.files.them));
-          repairFloat32Wav(join(legacy.dir, legacy.files.me));
-        }
-        manifest.status = 'recovered';
-        manifest.endedAt = statSync(manifestPath).mtimeMs;
-        manifest.updatedAt = Date.now();
-        manifest.warnings = [...manifest.warnings, '应用异常退出后已按文件长度修复 WAV'];
-        writeJsonAtomic(manifestPath, manifest);
-        recovered.push({
-          runId: manifest.runId,
-          sessionId: manifest.sessionId || 'legacy',
-          dir: manifest.dir,
-          startedAt: manifest.startedAt,
-          endedAt: manifest.endedAt,
-          status: manifest.status,
-          warnings: [...manifest.warnings],
-        });
-      } catch (error) {
-        console.warn('[recording] recovery skipped:', (error as Error).message);
-      }
-    }
+    const { recovered, indexDirty } = recoverIncompleteRecordings(rootDir, index);
     if (indexDirty) {
       try {
         this.writeIndex(index);
@@ -590,7 +477,7 @@ export class RecordingArchiveManager {
     return this.current ? this.info(this.current) : null;
   }
 
-  private findRunForSegment(event: AsrSegmentEvent): Run | undefined {
+  private findRunForSegment(event: AsrSegmentEvent): RecordingRun | undefined {
     const ts = event.timings.speechStartTs;
     return [...this.runs]
       .reverse()
@@ -600,7 +487,7 @@ export class RecordingArchiveManager {
       );
   }
 
-  private appendSegment(run: Run, event: AsrSegmentEvent): void {
+  private appendSegment(run: RecordingRun, event: AsrSegmentEvent): void {
     const start = Math.max(0, event.timings.speechStartTs - run.manifest.startedAt);
     const end = Math.max(start, event.timings.speechEndTs - run.manifest.startedAt);
     const record = {
@@ -629,14 +516,14 @@ export class RecordingArchiveManager {
     );
   }
 
-  private writeLive(run: Run): void {
+  private writeLive(run: RecordingRun): void {
     writeJsonAtomic(join(run.manifest.dir, run.manifest.files.live), {
       updatedAt: Date.now(),
       partials: run.partials,
     });
   }
 
-  private writeManifest(run: Run): void {
+  private writeManifest(run: RecordingRun): void {
     run.manifest.updatedAt = Date.now();
     writeJsonAtomic(join(run.manifest.dir, 'manifest.json'), run.manifest);
   }
@@ -664,7 +551,7 @@ export class RecordingArchiveManager {
     writeJsonAtomic(this.indexPath, index);
   }
 
-  private info(run: Run): RecordingInfo {
+  private info(run: RecordingRun): RecordingInfo {
     const { runId, sessionId, dir, startedAt, endedAt, status, warnings } = run.manifest;
     return { runId, sessionId, dir, startedAt, endedAt, status, warnings: [...warnings] };
   }
@@ -674,14 +561,4 @@ function cleanAuditText(value: string, max: number): string {
   const text = value.replace(/\r\n?/g, '\n').trim();
   if (!text) throw new Error('人工内容不能为空');
   return text.slice(0, max);
-}
-
-function findManifests(root: string): string[] {
-  const result: string[] = [];
-  for (const entry of readdirSync(root, { withFileTypes: true })) {
-    const path = join(root, entry.name);
-    if (entry.isDirectory()) result.push(...findManifests(path));
-    else if (entry.isFile() && entry.name === 'manifest.json') result.push(path);
-  }
-  return result;
 }

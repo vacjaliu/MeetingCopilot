@@ -20,6 +20,7 @@
     "test:python": "node tools/run-python-tests.mjs",
     "test:all": "npm test && npm run test:python",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
+    "check:architecture": "node tools/check-architecture.mjs",
     "harness": "node tools/asr-harness.mjs",
     "smoke:llm": "vite-node tools/llm-smoke.ts",
     "smoke:asr:realtime": "node tools/rt-asr-smoke.mjs",
