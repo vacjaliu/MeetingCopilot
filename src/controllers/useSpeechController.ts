@@ -9,6 +9,7 @@ export function useSpeechController(
   const configRef = useRef(config);
   const generationRef = useRef(0);
   const echoRef = useRef<{ text: string; until: number } | null>(null);
+  const playbackRef = useRef<{ startedAt: number; endedAt?: number; until: number } | null>(null);
   const [speakingTurnId, setSpeakingTurnId] = useState<string | null>(null);
   configRef.current = config;
 
@@ -17,6 +18,10 @@ export function useSpeechController(
     window.speechSynthesis?.cancel();
     setSpeakingTurnId(null);
     if (echoRef.current) echoRef.current.until = Date.now() + 2_000;
+    if (playbackRef.current && playbackRef.current.endedAt === undefined) {
+      playbackRef.current.endedAt = Date.now();
+      playbackRef.current.until = Date.now() + 4_000;
+    }
   }, []);
 
   const speak = useCallback((turnId: string, text: string, lang: AnswerLang) => {
@@ -29,6 +34,7 @@ export function useSpeechController(
     stop();
     const generation = ++generationRef.current;
     echoRef.current = { text: body, until: Date.now() + 120_000 };
+    playbackRef.current = { startedAt: Date.now(), until: Date.now() + 120_000 };
     const utterance = new SpeechSynthesisUtterance(body);
     const current = configRef.current;
     utterance.lang = lang === 'english' ? 'en-US' : 'zh-CN';
@@ -43,6 +49,10 @@ export function useSpeechController(
       if (generationRef.current === generation) {
         setSpeakingTurnId(null);
         if (echoRef.current) echoRef.current.until = Date.now() + 4_000;
+        if (playbackRef.current) {
+          playbackRef.current.endedAt = Date.now();
+          playbackRef.current.until = Date.now() + 4_000;
+        }
       }
     };
     utterance.onend = settle;
@@ -63,5 +73,12 @@ export function useSpeechController(
     return !!echo && echo.until >= Date.now() && isLikelySpeechEcho(text, echo.text);
   }, []);
 
-  return { speakingTurnId, speak, stop, isRecentEcho };
+  const overlapsRecentPlayback = useCallback((startTs: number, endTs: number) => {
+    const playback = playbackRef.current;
+    if (!playback || playback.until < Date.now()) return false;
+    const playbackEnd = playback.endedAt ?? Date.now();
+    return startTs <= playbackEnd + 1_500 && endTs >= playback.startedAt - 250;
+  }, []);
+
+  return { speakingTurnId, speak, stop, isRecentEcho, overlapsRecentPlayback };
 }

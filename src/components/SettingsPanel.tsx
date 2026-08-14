@@ -56,7 +56,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
     </nav>
     <div className="settings-main">
       <div className="settings-scroll">
-        {activeTab === 'assistant' && <AssistantSettings draft={draft} />}
+        {activeTab === 'assistant' && <AssistantSettings draft={draft} captureActive={props.captureActive} />}
         {activeTab === 'answer' && <AnswerSettings settings={props.settings} draft={draft} resumeName={props.resumeName} resumeChars={props.resumeChars} jdName={props.jdName} jdChars={props.jdChars} notice={props.notice} onPickKb={props.onPickKb} onClearKb={props.onClearKb} />}
         {activeTab === 'vision' && <VisionSettings settings={props.settings} draft={draft} />}
         {activeTab === 'asr' && <AsrSettings settings={props.settings} draft={draft} />}

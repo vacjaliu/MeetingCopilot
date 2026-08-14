@@ -1,6 +1,7 @@
 import { dialog, ipcMain, shell } from 'electron';
 import { mkdirSync } from 'fs';
-import type { AudioSourceRef, RecordingEvent, RecordingInfo, TranscriptAuditRequest, TranscriptAuditResult } from '../../shared/protocol';
+import type { AssistantMode, AudioSourceRef, RecordingEvent, RecordingInfo, TranscriptAuditRequest, TranscriptAuditResult } from '../../shared/protocol';
+import { assistantCaptureInputs, assistantRecordingEnabled } from '../../shared/assistantInteraction';
 import { IPC } from '../../shared/protocol';
 import { AppAudioCaptureHost } from '../appAudioCaptureHost';
 import type { AsrHost } from '../asrHost';
@@ -51,14 +52,16 @@ export function registerCaptureIpc(deps: CaptureIpcDependencies): void {
     await Promise.all([...deps.appAudioCaptures.values()].map((host) => host.stop()));
     deps.appAudioCaptures.clear();
   });
-  ipcMain.handle(IPC.recordingStart, async (_event, input: { sessionId: string; sessionName: string }): Promise<RecordingInfo | null> => {
-    if (!deps.settings.data.recording.enabled) return null;
+  ipcMain.handle(IPC.recordingStart, async (_event, input: { sessionId: string; sessionName: string; mode: AssistantMode }): Promise<RecordingInfo | null> => {
+    const assistant = deps.settings.data.assistant;
+    if (input.mode !== assistant.mode || !assistantRecordingEnabled(assistant, input.mode)) return null;
+    const inputs = assistantCaptureInputs(assistant, deps.settings.data.audio.inputs ?? [], input.mode);
     try {
       const info = await deps.recorder.start({
         sessionId: input.sessionId,
         sessionName: input.sessionName,
         rootDir: deps.settings.data.recording.directory || deps.defaultRecordingDir,
-        inputs: deps.settings.data.audio.inputs,
+        inputs,
         hookEnabled: deps.settings.data.recording.codexHook?.enabled === true,
       });
       deps.sendRecordingEvent({ kind: 'started', info });

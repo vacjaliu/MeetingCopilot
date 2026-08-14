@@ -42,6 +42,9 @@ describe('SettingsStore', () => {
     });
     expect(s.data.assistant).toMatchObject({
       mode: 'meeting',
+      voiceMicrophoneInputId: 'microphone-default',
+      voiceRecordingEnabled: false,
+      meetingRecordingEnabled: true,
       voiceReplyEnabled: true,
       names: ['小会', '助手', 'MeetingCopilot'],
       voiceSilenceMs: 900,
@@ -75,6 +78,9 @@ describe('SettingsStore', () => {
     s.applyPatch({
       assistant: {
         mode: 'voice',
+        voiceMicrophoneInputId: ' headset-mic ',
+        voiceRecordingEnabled: true,
+        meetingRecordingEnabled: false,
         names: [' 小会 ', '小会', 'AI'],
         voiceSilenceMs: 99,
         mentionSilenceMs: 9_999,
@@ -84,6 +90,9 @@ describe('SettingsStore', () => {
     const saved = new SettingsStore(file, fakeCipher).getPublic().assistant;
     expect(saved).toMatchObject({
       mode: 'voice',
+      voiceMicrophoneInputId: 'headset-mic',
+      voiceRecordingEnabled: true,
+      meetingRecordingEnabled: false,
       names: ['小会', 'AI'],
       voiceSilenceMs: 500,
       mentionSilenceMs: 3_000,
@@ -385,6 +394,7 @@ describe('SettingsStore', () => {
     writeFileSync(file, JSON.stringify({ version: 1, ui: { stealth: false } }), 'utf8');
     const s = new SettingsStore(file, fakeCipher);
     expect(s.getPublic().recording.enabled).toBe(true);
+    expect(s.getPublic().assistant).toMatchObject({ voiceRecordingEnabled: false, meetingRecordingEnabled: true });
     s.applyPatch({
       recording: { enabled: false, directory: '/tmp/meeting-recordings' },
     });
@@ -393,5 +403,6 @@ describe('SettingsStore', () => {
       enabled: false,
       directory: '/tmp/meeting-recordings',
     });
+    expect(s2.getPublic().assistant.meetingRecordingEnabled).toBe(false);
   });
 });

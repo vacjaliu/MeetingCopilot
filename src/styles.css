@@ -269,6 +269,17 @@ body {
   border-color: #d9363e;
 }
 
+.btn-record.btn-listen {
+  color: var(--on-text);
+  border-color: var(--on-border);
+}
+
+.btn-record.btn-listen:hover:not(:disabled) {
+  color: var(--on-text);
+  background: var(--on-bg);
+  border-color: var(--on-border);
+}
+
 .btn-on {
   background: var(--on-bg);
   border-color: var(--on-border);

@@ -8,6 +8,7 @@ import type {
   StoredSession,
 } from '../../shared/protocol';
 import { captureErrorDetail } from '../../shared/captureError';
+import { assistantCaptureInputs, assistantRecordingEnabled } from '../../shared/assistantInteraction';
 import { recordingNoticeForPhase } from '../../shared/recordingPresentation';
 import { LoopbackCapture } from '../audio/loopbackCapture';
 import { MicCapture, listMics } from '../audio/micCapture';
@@ -89,18 +90,22 @@ export function useCaptureController(options: CaptureControllerOptions) {
     const phase = lifecycleRef.current.phase;
     if (!settings || (phase !== 'idle' && phase !== 'paused')) return;
     const previous: 'idle' | 'paused' = phase;
-    const inputs = settings.audio.inputs.filter((input) => input.enabled);
+    const mode = settings.assistant.mode;
+    const inputs = assistantCaptureInputs(settings.assistant, settings.audio.inputs, mode);
     if (!inputs.length) {
-      setRecordingNotice('请先在设置中启用至少一个音频输入');
+      setRecordingNotice(mode === 'voice'
+        ? '请先在设置中启用并选择一个语音助手麦克风'
+        : '请先在设置中启用至少一个音频输入');
       return;
     }
+    const archiveEnabled = assistantRecordingEnabled(settings.assistant, mode);
     setRecordingNotice(null);
-    transition({ type: 'start-begin', resuming: previous === 'paused', archiveEnabled: settings.recording.enabled });
+    transition({ type: 'start-begin', resuming: previous === 'paused', archiveEnabled });
     let archiveStarted = previous === 'paused';
     try {
       const session = options.sessionsRef.current.find((item) => item.id === options.currentIdRef.current);
-      if (previous !== 'paused' && settings.recording.enabled && session) {
-        const info = await window.mc.startRecording({ sessionId: session.id, sessionName: session.name });
+      if (previous !== 'paused' && archiveEnabled && session) {
+        const info = await window.mc.startRecording({ sessionId: session.id, sessionName: session.name, mode });
         archiveStarted = !!info;
         if (info) {
           setRecordingInfo(info);
@@ -108,6 +113,7 @@ export function useCaptureController(options: CaptureControllerOptions) {
           transition({ type: 'archive-active' });
         }
       } else if (previous !== 'paused') {
+        setRecordingInfo(null);
         activeRecordingRef.current = null;
       }
       const started = await startInputs(inputs);

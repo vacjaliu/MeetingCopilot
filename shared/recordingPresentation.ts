@@ -24,8 +24,21 @@ export const RECORDING_CONTROL_TEXT = {
   },
 } as const;
 
+export const LISTENING_CONTROL_TEXT = {
+  zh: { idle: '开始监听', starting: '启动中', recording: '监听中', paused: '继续监听' },
+  en: { idle: 'Start listening', starting: 'Starting', recording: 'Listening', paused: 'Resume listening' },
+} as const;
+
 export function recordingPrimaryLabel(state: RecordingCaptureState, lang: 'zh' | 'en'): string {
   return RECORDING_CONTROL_TEXT[lang][state];
+}
+
+export function capturePrimaryLabel(
+  state: RecordingCaptureState,
+  lang: 'zh' | 'en',
+  archiveEnabled: boolean,
+): string {
+  return archiveEnabled ? recordingPrimaryLabel(state, lang) : LISTENING_CONTROL_TEXT[lang][state];
 }
 
 /** Transient recording notices must clear once archive finalization settles. */

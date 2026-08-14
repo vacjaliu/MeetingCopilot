@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  assistantCaptureInputs,
+  assistantDefaults,
+  assistantRecordingEnabled,
   decideAssistantTurn,
   isAssistantAddressed,
   isSafeBargeInSource,
@@ -40,6 +43,24 @@ describe('assistant interaction policy', () => {
     })).toMatchObject({ action: 'ignore', reason: 'not-directed' });
   });
 
+  it('separates voice and meeting capture/archive policy', () => {
+    const assistant = { ...assistantDefaults(), voiceMicrophoneInputId: 'mic-headset' };
+    const inputs = [
+      { id: 'system', kind: 'system' as const, label: '系统', role: 'them' as const, enabled: true },
+      { id: 'mic-default', kind: 'microphone' as const, label: '内建麦克风', role: 'me' as const, enabled: true },
+      { id: 'mic-headset', kind: 'microphone' as const, label: '耳机', role: 'me' as const, enabled: true },
+      { id: 'disabled', kind: 'application' as const, label: '浏览器', role: 'them' as const, enabled: false },
+    ];
+
+    expect(assistantRecordingEnabled(assistant, 'voice')).toBe(false);
+    expect(assistantRecordingEnabled(assistant, 'meeting')).toBe(true);
+    expect(assistantCaptureInputs(assistant, inputs, 'voice').map((input) => input.id)).toEqual(['mic-headset']);
+    expect(assistantCaptureInputs(assistant, inputs, 'meeting').map((input) => input.id)).toEqual(['system', 'mic-default', 'mic-headset']);
+    expect(assistantCaptureInputs(assistantDefaults(), inputs.slice(0, 1), 'voice')).toMatchObject([
+      { id: 'voice-microphone-default', kind: 'microphone', enabled: true },
+    ]);
+  });
+
   it('speaks explicit meeting addresses and keeps general questions as cards', () => {
     expect(decideAssistantTurn({
       ...base,
@@ -65,6 +86,7 @@ describe('assistant interaction policy', () => {
     expect(isSafeBargeInSource('me', { kind: 'microphone' })).toBe(true);
     expect(isSafeBargeInSource('them', { kind: 'application' })).toBe(true);
     expect(isSafeBargeInSource('them', { kind: 'system' })).toBe(false);
+    expect(isSafeBargeInSource('me', { kind: 'system' })).toBe(false);
   });
 
   it('sanitizes names and markdown before speech', () => {

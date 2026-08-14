@@ -12,6 +12,7 @@ import type {
   UiLang,
 } from '../../../shared/protocol';
 import { INTERVIEW_SYSTEM_PROMPT, MEETING_SYSTEM_PROMPT } from '../../../shared/promptPresets';
+import { VOICE_DEFAULT_MICROPHONE_INPUT_ID } from '../../../shared/assistantInteraction';
 
 export function useSettingsDraft(
   settings: PublicSettings,
@@ -48,12 +49,18 @@ export function useSettingsDraft(
   const [stealth, setStealth] = useState(settings.ui.stealth);
   const [codexCwd, setCodexCwd] = useState(settings.llm.codex.cwd ?? '');
   const [codexReuseThread, setCodexReuseThread] = useState(settings.llm.codex.reuseThread ?? true);
-  const [recordingEnabled, setRecordingEnabled] = useState(settings.recording.enabled);
   const [recordingDir, setRecordingDir] = useState(settings.recording.directory ?? '');
   const [hookEnabled, setHookEnabled] = useState(settings.recording.codexHook?.enabled ?? false);
   const [hookPrompt, setHookPrompt] = useState(settings.recording.codexHook?.prompt ?? '');
   const [audioInputs, setAudioInputs] = useState<AudioInputConfig[]>(settings.audio.inputs);
   const [assistantMode, setAssistantMode] = useState<AssistantMode>(settings.assistant.mode);
+  const [voiceMicrophoneInputId, setVoiceMicrophoneInputId] = useState(
+    settings.assistant.voiceMicrophoneInputId
+      ?? settings.audio.inputs.find((input) => input.enabled && input.kind === 'microphone')?.id
+      ?? '',
+  );
+  const [voiceRecordingEnabled, setVoiceRecordingEnabled] = useState(settings.assistant.voiceRecordingEnabled);
+  const [meetingRecordingEnabled, setMeetingRecordingEnabled] = useState(settings.assistant.meetingRecordingEnabled);
   const [voiceReplyEnabled, setVoiceReplyEnabled] = useState(settings.assistant.voiceReplyEnabled);
   const [assistantNames, setAssistantNames] = useState(settings.assistant.names.join('、'));
   const [voiceSilenceMs, setVoiceSilenceMs] = useState(settings.assistant.voiceSilenceMs);
@@ -84,6 +91,12 @@ export function useSettingsDraft(
     setSaving(true);
     setSaveError('');
     try {
+      const selectedVoiceMicrophoneId = audioInputs.find((input) =>
+        input.enabled && input.kind === 'microphone' && input.id === voiceMicrophoneInputId,
+      )?.id ?? (voiceMicrophoneInputId === VOICE_DEFAULT_MICROPHONE_INPUT_ID
+        ? VOICE_DEFAULT_MICROPHONE_INPUT_ID
+        : audioInputs.find((input) => input.enabled && input.kind === 'microphone')?.id
+          ?? VOICE_DEFAULT_MICROPHONE_INPUT_ID);
       const next = await window.mc.setSettings({
         llm: {
           provider: answerProvider,
@@ -112,13 +125,16 @@ export function useSettingsDraft(
         audio: { inputs: audioInputs },
         assistant: {
           mode: assistantMode,
+          voiceMicrophoneInputId: selectedVoiceMicrophoneId,
+          voiceRecordingEnabled,
+          meetingRecordingEnabled,
           voiceReplyEnabled,
           names: assistantNames.split(/[、,，\n]/).map((name) => name.trim()).filter(Boolean),
           voiceSilenceMs,
           mentionSilenceMs,
           voiceRate,
         },
-        recording: { enabled: recordingEnabled, directory: recordingDir.trim(), codexHook: { enabled: hookEnabled, prompt: hookPrompt.trim() } },
+        recording: { enabled: meetingRecordingEnabled, directory: recordingDir.trim(), codexHook: { enabled: hookEnabled, prompt: hookPrompt.trim() } },
       });
       onSaved(next);
     } catch (error) {
@@ -137,9 +153,12 @@ export function useSettingsDraft(
     rtBaseUrl, setRtBaseUrl, rtModel, setRtModel, rtApiKey, setRtApiKey, rtLocalModel, setRtLocalModel,
     hotkeyShot, setHotkeyShot, fontScale, setFontScale, theme, setTheme, uiLang, setUiLang,
     opacity, setOpacity, showHud, setShowHud, stealth, setStealth, codexCwd, setCodexCwd,
-    codexReuseThread, setCodexReuseThread, recordingEnabled, setRecordingEnabled, recordingDir, setRecordingDir,
+    codexReuseThread, setCodexReuseThread, recordingDir, setRecordingDir,
     hookEnabled, setHookEnabled, hookPrompt, setHookPrompt, audioInputs, setAudioInputs,
     assistantMode, setAssistantMode, voiceReplyEnabled, setVoiceReplyEnabled,
+    voiceMicrophoneInputId, setVoiceMicrophoneInputId,
+    voiceRecordingEnabled, setVoiceRecordingEnabled,
+    meetingRecordingEnabled, setMeetingRecordingEnabled,
     assistantNames, setAssistantNames, voiceSilenceMs, setVoiceSilenceMs,
     mentionSilenceMs, setMentionSilenceMs, voiceRate, setVoiceRate,
     saving, saveError, save, patchAudioInput, addAudioInput,

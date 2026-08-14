@@ -46,7 +46,12 @@ export function useAssistantAutomation(options: {
     const segment = options.lastSegment;
     const assistant = options.settings?.assistant;
     if (!options.enabled || !segment || !assistant) return;
-    if (segment.source?.kind === 'system' && speechRef.current.isRecentEcho(segment.text)) return;
+    // Text matching protects every source. Timing overlap additionally guards
+    // full-system and ordinary/virtual inputs that can contain our own TTS;
+    // isolated application capture remains eligible for genuine barge-in.
+    if (speechRef.current.isRecentEcho(segment.text)) return;
+    if ((segment.source?.kind === 'system' || segment.source?.kind === 'input')
+      && speechRef.current.overlapsRecentPlayback(segment.startTs, segment.endTs)) return;
     const key = `${options.currentId}:${segment.id}:${assistant.mode}`;
     if (handledRef.current.has(key)) return;
     const speaker = segment.speaker ?? 'them';

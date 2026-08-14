@@ -212,7 +212,13 @@ export class SettingsStore {
         },
         ui: { ...defaults.ui, ...raw.ui },
         audio: { ...defaults.audio, ...raw.audio, inputs: migrateAudioInputs(raw, defaults.audio.inputs ?? []) },
-        assistant: sanitizeAssistantSettings({ ...defaults.assistant, ...raw.assistant }),
+        assistant: sanitizeAssistantSettings({
+          ...defaults.assistant,
+          ...raw.assistant,
+          // Preserve an older user's explicit archive choice for meeting mode.
+          meetingRecordingEnabled:
+            raw.assistant?.meetingRecordingEnabled ?? raw.recording?.enabled ?? defaults.assistant.meetingRecordingEnabled,
+        }),
         recording: {
           ...defaults.recording,
           ...raw.recording,
@@ -291,6 +297,9 @@ export class SettingsStore {
     if (patch.recording) {
       const { codexHook, ...rest } = patch.recording;
       Object.assign(this.data.recording, stripUndefined(rest));
+      if (rest.enabled !== undefined && patch.assistant?.meetingRecordingEnabled === undefined) {
+        this.data.assistant.meetingRecordingEnabled = rest.enabled;
+      }
       if (codexHook) {
         this.data.recording.codexHook = {
           ...(this.data.recording.codexHook ?? { enabled: false, prompt: '' }),
@@ -401,8 +410,12 @@ export function sanitizeAssistantSettings(
   input: Partial<SettingsFile['assistant']> | undefined,
 ): SettingsFile['assistant'] {
   const defaults = assistantDefaults();
+  const voiceMicrophoneInputId = (input?.voiceMicrophoneInputId ?? defaults.voiceMicrophoneInputId)?.trim().slice(0, 120);
   return {
     mode: input?.mode === 'voice' ? 'voice' : 'meeting',
+    ...(voiceMicrophoneInputId ? { voiceMicrophoneInputId } : {}),
+    voiceRecordingEnabled: input?.voiceRecordingEnabled ?? defaults.voiceRecordingEnabled,
+    meetingRecordingEnabled: input?.meetingRecordingEnabled ?? defaults.meetingRecordingEnabled,
     voiceReplyEnabled: input?.voiceReplyEnabled ?? defaults.voiceReplyEnabled,
     names: sanitizeAssistantNames(input?.names),
     voiceSilenceMs: Math.round(clampNumber(input?.voiceSilenceMs ?? defaults.voiceSilenceMs, 500, 3_000, defaults.voiceSilenceMs)),

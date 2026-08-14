@@ -87,6 +87,12 @@ export type KbSlot = 'resume' | 'jd';
 
 export interface AssistantSettings {
   mode: AssistantMode;
+  /** configured microphone input used exclusively by voice mode */
+  voiceMicrophoneInputId?: string;
+  /** voice mode keeps text but does not archive PCM unless explicitly enabled */
+  voiceRecordingEnabled: boolean;
+  /** meeting mode archives every enabled input by default */
+  meetingRecordingEnabled: boolean;
   /** speak auto-approved turns with the operating system voice */
   voiceReplyEnabled: boolean;
   /** names that count as an explicit address in meeting mode */
@@ -101,7 +107,7 @@ export interface AssistantSettings {
 }
 
 export interface RecordingSettings {
-  /** begin a local archive automatically whenever listening starts */
+  /** legacy mirror for pre-assistant-mode profiles; mode-specific flags win */
   enabled: boolean;
   /** legacy migration input; microphone capture now lives in audio.inputs[] */
   captureMicrophone?: boolean;

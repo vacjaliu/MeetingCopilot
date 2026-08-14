@@ -17,7 +17,8 @@ import {
   reindexSegments,
 } from '../shared/transcript';
 import { selectInterviewMaterials } from '../shared/sceneContext';
-import { recordingPrimaryLabel } from '../shared/recordingPresentation';
+import { capturePrimaryLabel } from '../shared/recordingPresentation';
+import { assistantRecordingEnabled } from '../shared/assistantInteraction';
 import { answerFontSize } from '../shared/typography';
 import {
   answerEventIsTerminal,
@@ -38,11 +39,9 @@ import { useCaptureController } from './controllers/useCaptureController';
 import { useTranscriptController } from './controllers/useTranscriptController';
 import { useAssistantAutomation } from './controllers/useAssistantAutomation';
 import type { AsrUiState, HudStats } from './appViewModel';
-
 function newSession(name: string): StoredSession {
   return { id: nextUiId('s'), name, createdAt: Date.now(), turns: [], segments: [] };
 }
-
 /** legacy single-slot KB → resume slot (dual-slot material, P0-2) */
 function migrateKbSlots(s: StoredSession, fallbackName: string): StoredSession {
   if (!s.kbText || s.resumeText) return s;
@@ -55,7 +54,6 @@ export function App() {
   const [asr, setAsr] = useState<AsrUiState>({ phase: 'loading', workerState: 'loading' });
   const [showSettings, setShowSettings] = useState(false);
   const [hud, setHud] = useState<HudStats>({ count: 0 });
-  const [continuous, setContinuous] = useState(false);
   const [mics, setMics] = useState<{ deviceId: string; label: string }[]>([]);
   const [audioApps, setAudioApps] = useState<CaptureAppInfo[]>([]);
   const [transcriptNotice, setTranscriptNotice] = useState<string | null>(null);
@@ -87,6 +85,7 @@ export function App() {
     [sessions, currentId],
   );
   const segments = current?.segments ?? [], lastSeg = segments.length ? segments[segments.length - 1] : null;
+  const archiveEnabled = settings ? assistantRecordingEnabled(settings.assistant) : false;
 
   const patchSession = useCallback((id: string, fn: (s: StoredSession) => StoredSession) => {
     setSessions((list) => list.map((s) => (s.id === id ? fn(s) : s)));
@@ -135,16 +134,6 @@ export function App() {
     cancelAnswerState,
   });
 
-  const assistant = useAssistantAutomation({
-    settings,
-    sessionsRef,
-    currentId,
-    lastSegment: lastSeg,
-    enabled: continuous,
-    askLlm,
-    answerLangRef,
-    onNotice: setTranscriptNotice,
-  });
   const {
     captureState,
     captureStarting,
@@ -165,6 +154,16 @@ export function App() {
     patchSession,
     currentMaterial,
     prewarm,
+  });
+  const assistant = useAssistantAutomation({
+    settings,
+    sessionsRef,
+    currentId,
+    lastSegment: lastSeg,
+    enabled: captureState === 'recording',
+    askLlm,
+    answerLangRef,
+    onNotice: setTranscriptNotice,
   });
 
   // ---- boot: load settings + sessions ----
@@ -487,25 +486,28 @@ export function App() {
     <div className="app">
       <header className="titlebar">
         <span className="brand">MeetingCopilot</span>
-        {settings && <AssistantModeSwitch mode={settings.assistant.mode} onChange={(mode) => void setAssistantMode(mode)} />}
+        {settings && <AssistantModeSwitch mode={settings.assistant.mode} disabled={captureState !== 'idle'} onChange={(mode) => void setAssistantMode(mode)} />}
         <div className="titlebar-actions">
           <button
-            className="btn btn-record"
+            className={`btn btn-record${archiveEnabled ? '' : ' btn-listen'}`}
             onClick={() => void startCapture()}
             disabled={asr.phase !== 'ready' || captureStarting || captureState === 'recording'}
-            title={captureState === 'paused' ? t.titlebar.resumeTitle : t.titlebar.startTitle}
+            title={captureState === 'paused'
+              ? archiveEnabled ? t.titlebar.resumeTitle : t.titlebar.resumeListeningTitle
+              : archiveEnabled ? t.titlebar.startTitle : t.titlebar.startListeningTitle}
           >
             <span className="record-dot" aria-hidden="true">●</span>
-            {recordingPrimaryLabel(
+            {capturePrimaryLabel(
               captureStarting ? 'starting' : captureState,
               settings?.ui.lang === 'en' ? 'en' : 'zh',
+              archiveEnabled,
             )}
           </button>
           <button
             className="btn"
             onClick={() => void pauseCapture()}
             disabled={captureState !== 'recording'}
-            title={t.titlebar.pauseTitle}
+            title={archiveEnabled ? t.titlebar.pauseTitle : t.titlebar.pauseListeningTitle}
           >
             {t.titlebar.pause}
           </button>
@@ -513,7 +515,7 @@ export function App() {
             className="btn"
             onClick={() => void stopCapture()}
             disabled={captureState === 'idle' || captureState === 'starting'}
-            title={t.titlebar.stopTitle}
+            title={archiveEnabled ? t.titlebar.stopTitle : t.titlebar.stopListeningTitle}
           >
             {t.titlebar.stop}
           </button>
@@ -568,9 +570,7 @@ export function App() {
           sessions={sessions}
           currentId={currentId}
           turns={current?.turns ?? []}
-          continuous={continuous}
           answerLang={settings?.llm.answerLang ?? 'chinese'}
-          onToggleContinuous={() => setContinuous((value) => !value)}
           onToggleAnswerLang={() => void toggleAnswerLang()}
           onSwitch={setCurrentId}
           onNew={createSession}

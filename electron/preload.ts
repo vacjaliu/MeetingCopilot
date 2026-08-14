@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import {
   IPC,
+  type AssistantMode,
   type AsrEvent,
   type AudioSourceRef,
   type CaptureAppInfo,
@@ -39,7 +40,7 @@ export interface McApi {
   sendPcm(buf: ArrayBuffer, captureTs: number, channel: 'them' | 'me', source?: AudioSourceRef): void;
   captureStarted(): void;
   captureStopped(): Promise<boolean>;
-  startRecording(input: { sessionId: string; sessionName: string }): Promise<RecordingInfo | null>;
+  startRecording(input: { sessionId: string; sessionName: string; mode: AssistantMode }): Promise<RecordingInfo | null>;
   pauseRecording(): Promise<RecordingInfo | null>;
   resumeRecording(): Promise<RecordingInfo | null>;
   stopRecording(input?: { error?: string }): Promise<RecordingInfo | null>;

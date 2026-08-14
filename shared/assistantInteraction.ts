@@ -1,6 +1,7 @@
 import type {
   AssistantMode,
   AssistantSettings,
+  AudioInputConfig,
   AudioSourceRef,
   Speaker,
   VoiceDelivery,
@@ -8,6 +9,7 @@ import type {
 import { isLikelyQuestion } from './textHeuristics';
 
 export const DEFAULT_ASSISTANT_NAMES = ['小会', '助手', 'MeetingCopilot'];
+export const VOICE_DEFAULT_MICROPHONE_INPUT_ID = 'voice-microphone-default';
 
 export interface AssistantTurnDecision {
   action: 'ignore' | 'answer';
@@ -29,6 +31,38 @@ export function sanitizeAssistantNames(names: readonly string[] | undefined): st
     if (out.length >= 8) break;
   }
   return out.length ? out : [...DEFAULT_ASSISTANT_NAMES];
+}
+
+export function assistantRecordingEnabled(
+  assistant: AssistantSettings,
+  mode: AssistantMode = assistant.mode,
+): boolean {
+  return mode === 'voice'
+    ? assistant.voiceRecordingEnabled
+    : assistant.meetingRecordingEnabled;
+}
+
+/** Voice mode is microphone-only; meeting mode listens to every enabled input. */
+export function assistantCaptureInputs(
+  assistant: AssistantSettings,
+  inputs: readonly AudioInputConfig[],
+  mode: AssistantMode = assistant.mode,
+): AudioInputConfig[] {
+  const enabled = inputs.filter((input) => input.enabled);
+  if (mode === 'meeting') return enabled;
+  const microphones = enabled.filter((input) => input.kind === 'microphone');
+  const selected = microphones.find((input) => input.id === assistant.voiceMicrophoneInputId);
+  if (selected) return [selected];
+  if (microphones.length && assistant.voiceMicrophoneInputId !== VOICE_DEFAULT_MICROPHONE_INPUT_ID) {
+    return microphones.slice(0, 1);
+  }
+  return [{
+    id: VOICE_DEFAULT_MICROPHONE_INPUT_ID,
+    kind: 'microphone',
+    label: '我',
+    role: 'me',
+    enabled: true,
+  }];
 }
 
 /**
@@ -95,7 +129,8 @@ export function decideAssistantTurn(input: {
 
 /** System-wide capture also hears our TTS, so it cannot safely trigger barge-in. */
 export function isSafeBargeInSource(speaker: Speaker, source?: AudioSourceRef): boolean {
-  return speaker === 'me' || source?.kind === 'microphone' || source?.kind === 'application';
+  if (source?.kind === 'system' || source?.kind === 'input') return false;
+  return source?.kind === 'microphone' || source?.kind === 'application' || (!source && speaker === 'me');
 }
 
 export function spokenText(markdown: string): string {
@@ -131,6 +166,9 @@ export function isLikelySpeechEcho(candidate: string, spoken: string): boolean {
 export function assistantDefaults(): AssistantSettings {
   return {
     mode: 'meeting',
+    voiceMicrophoneInputId: 'microphone-default',
+    voiceRecordingEnabled: false,
+    meetingRecordingEnabled: true,
     voiceReplyEnabled: true,
     names: [...DEFAULT_ASSISTANT_NAMES],
     voiceSilenceMs: 900,

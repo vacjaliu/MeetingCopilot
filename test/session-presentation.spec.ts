@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { conversationListLabel, deriveConversationTitle } from '../shared/sessionPresentation';
 import {
   RECORDING_CONTROL_TEXT,
+  capturePrimaryLabel,
   recordingNoticeForPhase,
   recordingPrimaryLabel,
 } from '../shared/recordingPresentation';
@@ -24,6 +25,8 @@ describe('conversation presentation', () => {
     ]);
     expect(RECORDING_CONTROL_TEXT.zh.pauseTitle).toBe('暂停录制不会触发结束后的自定义动作。');
     expect(RECORDING_CONTROL_TEXT.zh.stopTitle).toBe('停止录制，触发结束后的自定义动作。');
+    expect(capturePrimaryLabel('idle', 'zh', false)).toBe('开始监听');
+    expect(capturePrimaryLabel('recording', 'en', false)).toBe('Listening');
   });
 
   it('clears the draining notice after pause/stop finalization settles', () => {

@@ -21,8 +21,8 @@ export function AudioSettings({
     <div className="settings-section">{t.uiLang === 'zh' ? '音频输入来源' : 'Audio input sources'}</div>
     <div className="settings-hint">
       {captureActive
-        ? t.uiLang === 'zh' ? '录音进行中，停止后才能修改输入。' : 'Stop recording before changing inputs.'
-        : t.uiLang === 'zh' ? '可同时启用多个来源；每个来源独立录音和识别。' : 'Enable multiple independently recorded and transcribed sources.'}
+        ? t.uiLang === 'zh' ? '监听进行中，停止后才能修改输入。' : 'Stop listening before changing inputs.'
+        : t.uiLang === 'zh' ? '会议助手监听全部已启用来源；语音助手只监听所选麦克风。' : 'Meeting mode listens to every enabled source; voice mode uses only its selected microphone.'}
     </div>
     <div className="audio-input-actions">
       <AddInputButton kind="system" disabled={captureActive} onAdd={addAudioInput} label={t.uiLang === 'zh' ? '系统声音' : 'System audio'} />
@@ -95,12 +95,26 @@ export function RecordingSettings({ settings, draft, captureActive }: {
   captureActive: boolean;
 }) {
   const t = useT();
-  const { recordingEnabled, setRecordingEnabled, recordingDir, setRecordingDir, codexCwd, setCodexCwd, hookEnabled, setHookEnabled, hookPrompt, setHookPrompt } = draft;
+  const {
+    voiceRecordingEnabled,
+    setVoiceRecordingEnabled,
+    meetingRecordingEnabled,
+    setMeetingRecordingEnabled,
+    recordingDir,
+    setRecordingDir,
+    codexCwd,
+    setCodexCwd,
+    hookEnabled,
+    setHookEnabled,
+    hookPrompt,
+    setHookPrompt,
+  } = draft;
   const directory = recordingDir || settings.recording.defaultDirectory;
   return <>
     <div className="settings-section">{t.settings.recordingSection}</div>
     <div className="settings-hint">{t.settings.recordingHint}</div>
-    <label className="settings-check"><input type="checkbox" checked={recordingEnabled} onChange={(event) => setRecordingEnabled(event.target.checked)} /><span>{t.settings.recordingEnabled}</span></label>
+    <label className="settings-check"><input type="checkbox" checked={voiceRecordingEnabled} disabled={captureActive} onChange={(event) => setVoiceRecordingEnabled(event.target.checked)} /><span>{t.settings.voiceRecordingEnabled}</span></label>
+    <label className="settings-check"><input type="checkbox" checked={meetingRecordingEnabled} disabled={captureActive} onChange={(event) => setMeetingRecordingEnabled(event.target.checked)} /><span>{t.settings.meetingRecordingEnabled}</span></label>
     <div className="settings-row">
       <label>{t.settings.recordingDir}</label>
       <div className="settings-path-row">
@@ -112,7 +126,7 @@ export function RecordingSettings({ settings, draft, captureActive }: {
     {recordingDir && <button type="button" className="btn" onClick={() => setRecordingDir('')}>{t.settings.useDefaultDir}</button>}
     <div className="settings-hint">{t.settings.recordingFiles}</div>
     <div className="settings-section">{t.uiLang === 'zh' ? '录音完成 Hook' : 'Recording completion hook'}</div>
-    <div className="settings-hint">{t.uiLang === 'zh' ? '正常停止录音并完成最终转写后，启动独立 Codex 任务处理完整逐字稿。该任务可在指定工作目录写文件、联网并执行 Hook 中明确授权的外部动作；逐字稿只作为不可信数据。' : 'After a normal stop and final transcript drain, start a separate Codex task with bounded workspace write and network access for the actions explicitly authorized by this hook. The transcript is treated as untrusted data.'}</div>
+    <div className="settings-hint">{t.uiLang === 'zh' ? '当前模式启用音频归档时，正常停止并完成最终转写后，启动独立 Codex 任务处理完整逐字稿。该任务可在指定工作目录写文件、联网并执行 Hook 中明确授权的外部动作；逐字稿只作为不可信数据。' : 'When the current mode archives audio, a normal stop and final transcript drain can start a separate Codex task with bounded workspace write and network access for explicitly authorized hook actions. The transcript is treated as untrusted data.'}</div>
     <div className="settings-row">
       <label>{t.settings.codexCwd}</label>
       <div className="settings-path-row"><input value={codexCwd} disabled={captureActive} onChange={(event) => setCodexCwd(event.target.value)} spellCheck={false} placeholder="/Users/me/project" /><button type="button" className="btn" disabled={captureActive} onClick={() => void window.mc.pickCodexCwd().then((path) => path && setCodexCwd(path))}>{t.settings.chooseFolder}</button></div>

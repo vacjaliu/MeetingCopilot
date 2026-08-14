@@ -23,9 +23,7 @@ export function AnswerSession({
   sessions,
   currentId,
   turns,
-  continuous,
   answerLang,
-  onToggleContinuous,
   onToggleAnswerLang,
   onSwitch,
   onNew,
@@ -41,9 +39,7 @@ export function AnswerSession({
   sessions: StoredSession[];
   currentId: string;
   turns: AnswerTurn[];
-  continuous: boolean;
   answerLang: AnswerLang;
-  onToggleContinuous: () => void;
   onToggleAnswerLang: () => void;
   onSwitch: (id: string) => void;
   onNew: () => void;
@@ -215,13 +211,6 @@ export function AnswerSession({
             </div>
           )}
         </div>
-        <button
-          className={continuous ? 'btn btn-sm btn-on' : 'btn btn-sm'}
-          onClick={onToggleContinuous}
-          title={t.titlebar.continuousTitle}
-        >
-          {t.titlebar.continuous}
-        </button>
         <button className="btn btn-sm" onClick={onToggleAnswerLang} title={t.titlebar.answerLangTitle}>
           {t.titlebar.answerLang(answerLang === 'english')}
         </button>

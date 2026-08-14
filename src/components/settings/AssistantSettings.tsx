@@ -1,9 +1,14 @@
 import type { AssistantMode } from '../../../shared/protocol';
+import { VOICE_DEFAULT_MICROPHONE_INPUT_ID } from '../../../shared/assistantInteraction';
 import { useT } from '../../i18n';
 import type { SettingsDraft } from './useSettingsDraft';
 
-export function AssistantSettings({ draft }: { draft: SettingsDraft }) {
+export function AssistantSettings({ draft, captureActive }: { draft: SettingsDraft; captureActive: boolean }) {
   const t = useT();
+  const microphones = [
+    { id: VOICE_DEFAULT_MICROPHONE_INPUT_ID, label: t.settings.systemDefaultMicrophone },
+    ...draft.audioInputs.filter((input) => input.enabled && input.kind === 'microphone'),
+  ];
   return <>
     <div className="settings-section">{t.settings.assistantSection}</div>
     <div className="settings-hint">{t.settings.assistantHint}</div>
@@ -13,10 +18,24 @@ export function AssistantSettings({ draft }: { draft: SettingsDraft }) {
         {(['voice', 'meeting'] as AssistantMode[]).map((mode) => <button
           key={mode}
           type="button"
+          disabled={captureActive}
           className={draft.assistantMode === mode ? 'is-active' : ''}
           onClick={() => draft.setAssistantMode(mode)}
         >{mode === 'voice' ? t.settings.modeVoice : t.settings.modeMeeting}</button>)}
       </div>
+    </div>
+    <div className="settings-row">
+      <label>{t.settings.voiceMicrophone}</label>
+      <select
+        value={microphones.some((input) => input.id === draft.voiceMicrophoneInputId)
+          ? draft.voiceMicrophoneInputId
+          : microphones[0]?.id ?? ''}
+        disabled={captureActive}
+        onChange={(event) => draft.setVoiceMicrophoneInputId(event.target.value)}
+      >
+        {microphones.map((input) => <option key={input.id} value={input.id}>{input.label}</option>)}
+      </select>
+      <div className="settings-hint">{t.settings.voiceMicrophoneHint}</div>
     </div>
     <label className="settings-check">
       <input type="checkbox" checked={draft.voiceReplyEnabled} onChange={(event) => draft.setVoiceReplyEnabled(event.target.checked)} />
