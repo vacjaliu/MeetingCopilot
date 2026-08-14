@@ -10,10 +10,10 @@ export function AssistantModeSwitch({
 }) {
   const t = useT();
   return <div className="assistant-mode-switch" title={t.titlebar.modeTitle}>
-    <button className={mode === 'voice' ? 'is-active' : ''} onClick={() => onChange('voice')}>
+    <button type="button" className={mode === 'voice' ? 'is-active' : ''} onClick={() => onChange('voice')}>
       {t.titlebar.modeVoice}
     </button>
-    <button className={mode === 'meeting' ? 'is-active' : ''} onClick={() => onChange('meeting')}>
+    <button type="button" className={mode === 'meeting' ? 'is-active' : ''} onClick={() => onChange('meeting')}>
       {t.titlebar.modeMeeting}
     </button>
   </div>;

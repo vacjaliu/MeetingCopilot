@@ -772,6 +772,7 @@ body {
   border: 1px solid var(--btn-border);
   border-radius: 7px;
   background: var(--surface-soft);
+  -webkit-app-region: no-drag;
 }
 
 .assistant-mode-switch button {
