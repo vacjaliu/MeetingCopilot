@@ -6,6 +6,11 @@ import {
   type CodexTransport,
 } from '../electron/codex/appServerClient';
 
+const codexSelection = {
+  model: 'gpt-5.6-luna' as const,
+  reasoningEffort: 'medium' as const,
+};
+
 class FakeTransport implements CodexTransport {
   readonly stdout = new EventEmitter();
   readonly stderr = new EventEmitter();
@@ -130,6 +135,7 @@ describe('CodexAppServerClient', () => {
     const threadIds: string[] = [];
 
     const first = await client.answer({
+      ...codexSelection,
       requestId: 'request-1',
       cwd: '/tmp/project',
       prompt: 'first question',
@@ -140,6 +146,7 @@ describe('CodexAppServerClient', () => {
       onDelta: (text) => deltas.push(text),
     });
     const second = await client.answer({
+      ...codexSelection,
       requestId: 'request-2',
       cwd: '/tmp/project',
       prompt: 'second question',
@@ -173,6 +180,8 @@ describe('CodexAppServerClient', () => {
     ]);
     const start = transport.requests.find((request) => request.method === 'thread/start');
     expect(start?.params).toMatchObject({
+      model: 'gpt-5.6-luna',
+      config: { model_reasoning_effort: 'medium' },
       cwd: '/tmp/project',
       approvalPolicy: 'never',
       sandbox: 'workspace-write',
@@ -187,6 +196,12 @@ describe('CodexAppServerClient', () => {
     expect((start?.params as Record<string, unknown>).developerInstructions).toContain(
       'concise commentary updates',
     );
+    const resume = transport.requests.find((request) => request.method === 'thread/resume');
+    expect(resume?.params).toMatchObject({
+      threadId: 'thread-1',
+      model: 'gpt-5.6-luna',
+      config: { model_reasoning_effort: 'medium' },
+    });
     const initialize = transport.requests.find((request) => request.method === 'initialize');
     expect(
       ((initialize?.params as Record<string, unknown>).capabilities as Record<string, unknown>)
@@ -218,6 +233,7 @@ describe('CodexAppServerClient', () => {
     const client = new CodexAppServerClient(() => transport);
 
     await client.answer({
+      ...codexSelection,
       requestId: 'recording-hook-1',
       cwd: '/tmp/project',
       prompt: 'create the meeting note and notify me',
@@ -264,6 +280,7 @@ describe('CodexAppServerClient', () => {
     transport.holdTurns = true;
     const client = new CodexAppServerClient(() => transport);
     const answer = client.answer({
+      ...codexSelection,
       requestId: 'cancel-me',
       cwd: '/tmp/project',
       prompt: 'long answer',
@@ -283,6 +300,7 @@ describe('CodexAppServerClient', () => {
     transport.holdTurns = true;
     const client = new CodexAppServerClient(() => transport);
     const answer = client.answer({
+      ...codexSelection,
       requestId: 'crash-me',
       cwd: '/tmp/project',
       prompt: 'question',
@@ -301,6 +319,7 @@ describe('CodexAppServerClient', () => {
     const client = new CodexAppServerClient(() => transport);
     await expect(
       client.answer({
+        ...codexSelection,
         requestId: 'bad-rpc',
         cwd: '/tmp/project',
         prompt: 'question',

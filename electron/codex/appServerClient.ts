@@ -1,5 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'child_process';
 import { isAbsolute } from 'path';
+import type { CodexModel, CodexReasoningEffort } from '../../shared/protocol';
 import type { ChatMessage } from '../llm/adapter';
 
 type JsonRecord = Record<string, unknown>;
@@ -19,6 +20,8 @@ export interface CodexAnswerOptions {
   requestId: string;
   cwd: string;
   prompt: string;
+  model: CodexModel;
+  reasoningEffort: CodexReasoningEffort;
   /** data URL or remote URL inputs understood by Codex app-server */
   imageUrls?: string[];
   threadId?: string;
@@ -179,12 +182,16 @@ export class CodexAppServerClient {
     const thread = options.threadId
       ? await this.request('thread/resume', {
           threadId: options.threadId,
+          model: options.model,
+          config: { model_reasoning_effort: options.reasoningEffort },
           cwd: options.cwd,
           approvalPolicy: policy.approvalPolicy,
           sandbox: policy.sandbox,
           developerInstructions: policy.developerInstructions,
         })
       : await this.request('thread/start', {
+          model: options.model,
+          config: { model_reasoning_effort: options.reasoningEffort },
           cwd: options.cwd,
           approvalPolicy: policy.approvalPolicy,
           sandbox: policy.sandbox,

@@ -9,7 +9,21 @@
  */
 import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync } from 'fs';
 import { dirname } from 'path';
-import type { AudioInputConfig, PublicSettings, SettingsFile, SettingsPatch, UiLang } from '../shared/protocol';
+import {
+  CODEX_MODELS,
+  CODEX_REASONING_EFFORTS,
+  DEFAULT_CODEX_MODEL,
+  DEFAULT_CODEX_REASONING_EFFORT,
+} from '../shared/protocol';
+import type {
+  AudioInputConfig,
+  CodexModel,
+  CodexReasoningEffort,
+  PublicSettings,
+  SettingsFile,
+  SettingsPatch,
+  UiLang,
+} from '../shared/protocol';
 import { captureKindForPlatform, defaultHotkeysForPlatform } from '../shared/platform';
 import {
   DEFAULT_CODEX_WORKING_DIRECTORY,
@@ -40,6 +54,16 @@ export const plainCipher: SecretCipher = {
   decrypt: (b64) =>
     b64.startsWith('plain:') ? Buffer.from(b64.slice(6), 'base64').toString('utf8') : '',
 };
+
+function normalizeCodexModel(value: unknown): CodexModel {
+  return CODEX_MODELS.includes(value as CodexModel) ? value as CodexModel : DEFAULT_CODEX_MODEL;
+}
+
+function normalizeCodexReasoningEffort(value: unknown): CodexReasoningEffort {
+  return CODEX_REASONING_EFFORTS.includes(value as CodexReasoningEffort)
+    ? value as CodexReasoningEffort
+    : DEFAULT_CODEX_REASONING_EFFORT;
+}
 
 export function defaultAudioInputs(platform: string = process.platform): AudioInputConfig[] {
   const nativeSystem = captureKindForPlatform(platform) === 'loopback';
@@ -137,7 +161,12 @@ export function defaultSettings(platform: string = process.platform): SettingsFi
       answerLang: 'chinese',
       systemPrompt: MEETING_SYSTEM_PROMPT,
       scene: 'meeting',
-      codex: { cwd: DEFAULT_CODEX_WORKING_DIRECTORY, reuseThread: true },
+      codex: {
+        cwd: DEFAULT_CODEX_WORKING_DIRECTORY,
+        reuseThread: true,
+        model: DEFAULT_CODEX_MODEL,
+        reasoningEffort: DEFAULT_CODEX_REASONING_EFFORT,
+      },
     },
     vision: { provider: 'codex' },
     asr: {
@@ -200,7 +229,12 @@ export class SettingsStore {
           ...defaults.llm,
           ...raw.llm,
           scene: raw.llm?.scene ?? inferSceneMode(raw.llm?.systemPrompt),
-          codex: { ...defaults.llm.codex, ...raw.llm?.codex },
+          codex: {
+            ...defaults.llm.codex,
+            ...raw.llm?.codex,
+            model: normalizeCodexModel(raw.llm?.codex?.model),
+            reasoningEffort: normalizeCodexReasoningEffort(raw.llm?.codex?.reasoningEffort),
+          },
         },
         vision: { ...defaults.vision, ...raw.vision },
         asr: {
@@ -244,7 +278,15 @@ export class SettingsStore {
       const { apiKey, codex, ...rest } = patch.llm;
       Object.assign(this.data.llm, stripUndefined(rest));
       if (codex) {
-        this.data.llm.codex = { ...this.data.llm.codex, ...stripUndefined(codex) };
+        const nextCodex = stripUndefined(codex);
+        this.data.llm.codex = {
+          ...this.data.llm.codex,
+          ...nextCodex,
+          ...(nextCodex.model !== undefined ? { model: normalizeCodexModel(nextCodex.model) } : {}),
+          ...(nextCodex.reasoningEffort !== undefined
+            ? { reasoningEffort: normalizeCodexReasoningEffort(nextCodex.reasoningEffort) }
+            : {}),
+        };
       }
       if (apiKey !== undefined) {
         this.data.llm.apiKeyEnc = apiKey === '' ? undefined : this.cipher.encrypt(apiKey);
@@ -325,6 +367,8 @@ export class SettingsStore {
         codex: {
           cwd: d.llm.codex?.cwd ?? DEFAULT_CODEX_WORKING_DIRECTORY,
           reuseThread: d.llm.codex?.reuseThread ?? true,
+          model: normalizeCodexModel(d.llm.codex?.model),
+          reasoningEffort: normalizeCodexReasoningEffort(d.llm.codex?.reasoningEffort),
         },
       },
       vision: {

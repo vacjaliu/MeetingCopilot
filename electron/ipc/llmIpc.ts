@@ -7,7 +7,11 @@ import type {
   RecordingHookResult,
   VisionAskPayload,
 } from '../../shared/protocol';
-import { IPC } from '../../shared/protocol';
+import {
+  DEFAULT_CODEX_MODEL,
+  DEFAULT_CODEX_REASONING_EFFORT,
+  IPC,
+} from '../../shared/protocol';
 import { expandRecordingHookPrompt, recordingHookPaths } from '../../shared/recordingHook';
 import { sceneAllowsInterviewMaterials } from '../../shared/sceneContext';
 import { CodexAppServerClient, serializeCodexMessages } from '../codex/appServerClient';
@@ -57,6 +61,8 @@ export function registerLlmIpc(deps: LlmIpcDependencies): void {
       requestId: payload.requestId,
       cwd: deps.settings.data.llm.codex?.cwd ?? '',
       prompt,
+      model: deps.settings.data.llm.codex?.model ?? DEFAULT_CODEX_MODEL,
+      reasoningEffort: deps.settings.data.llm.codex?.reasoningEffort ?? DEFAULT_CODEX_REASONING_EFFORT,
       imageUrls,
       threadId: reuseThread ? codexThreads.get(sessionKey) : undefined,
       threadName: `MeetingCopilot · ${payload.sessionName?.trim() || 'Session'}`,
@@ -115,6 +121,8 @@ export function registerLlmIpc(deps: LlmIpcDependencies): void {
         requestId,
         cwd: deps.settings.data.llm.codex?.cwd ?? '',
         prompt,
+        model: deps.settings.data.llm.codex?.model ?? DEFAULT_CODEX_MODEL,
+        reasoningEffort: deps.settings.data.llm.codex?.reasoningEffort ?? DEFAULT_CODEX_REASONING_EFFORT,
         executionProfile: 'recording-hook',
         writableRoots: [payload.recording.dir],
         threadName: `MeetingCopilot · ${payload.sessionName.trim() || 'Session'} · 录音完成 · ${new Date(endedAt).toISOString()}`,

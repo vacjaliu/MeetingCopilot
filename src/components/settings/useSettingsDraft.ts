@@ -49,6 +49,8 @@ export function useSettingsDraft(
   const [stealth, setStealth] = useState(settings.ui.stealth);
   const [codexCwd, setCodexCwd] = useState(settings.llm.codex.cwd ?? '');
   const [codexReuseThread, setCodexReuseThread] = useState(settings.llm.codex.reuseThread ?? true);
+  const [codexModel, setCodexModel] = useState(settings.llm.codex.model);
+  const [codexReasoningEffort, setCodexReasoningEffort] = useState(settings.llm.codex.reasoningEffort);
   const [recordingDir, setRecordingDir] = useState(settings.recording.directory ?? '');
   const [hookEnabled, setHookEnabled] = useState(settings.recording.codexHook?.enabled ?? false);
   const [hookPrompt, setHookPrompt] = useState(settings.recording.codexHook?.prompt ?? '');
@@ -104,7 +106,12 @@ export function useSettingsDraft(
           model: model.trim(),
           systemPrompt: systemPrompt.trim() || (scene === 'meeting' ? MEETING_SYSTEM_PROMPT : INTERVIEW_SYSTEM_PROMPT),
           scene,
-          codex: { cwd: codexCwd.trim(), reuseThread: codexReuseThread },
+          codex: {
+            cwd: codexCwd.trim(),
+            reuseThread: codexReuseThread,
+            model: codexModel,
+            reasoningEffort: codexReasoningEffort,
+          },
           ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
         },
         vision: {
@@ -153,7 +160,8 @@ export function useSettingsDraft(
     rtBaseUrl, setRtBaseUrl, rtModel, setRtModel, rtApiKey, setRtApiKey, rtLocalModel, setRtLocalModel,
     hotkeyShot, setHotkeyShot, fontScale, setFontScale, theme, setTheme, uiLang, setUiLang,
     opacity, setOpacity, showHud, setShowHud, stealth, setStealth, codexCwd, setCodexCwd,
-    codexReuseThread, setCodexReuseThread, recordingDir, setRecordingDir,
+    codexReuseThread, setCodexReuseThread, codexModel, setCodexModel,
+    codexReasoningEffort, setCodexReasoningEffort, recordingDir, setRecordingDir,
     hookEnabled, setHookEnabled, hookPrompt, setHookPrompt, audioInputs, setAudioInputs,
     assistantMode, setAssistantMode, voiceReplyEnabled, setVoiceReplyEnabled,
     voiceMicrophoneInputId, setVoiceMicrophoneInputId,

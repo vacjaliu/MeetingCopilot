@@ -34,6 +34,10 @@ describe('SettingsStore', () => {
     expect(s.data).toEqual(defaultSettings());
     expect(s.data.llm.model).toBe('deepseek-chat');
     expect(s.data.llm.answerLang).toBe('chinese');
+    expect(s.getPublic().llm.codex).toMatchObject({
+      model: 'gpt-5.6-luna',
+      reasoningEffort: 'medium',
+    });
     expect(s.data.ui.stealth).toBe(true);
     expect(s.data.recording).toEqual({
       enabled: true,
@@ -71,6 +75,32 @@ describe('SettingsStore', () => {
     expect(s2.data.ui.hotkeyToggle).toBe('Alt+X');
     // untouched sections keep defaults
     expect(s2.data.llm.baseUrl).toBe('https://api.deepseek.com/v1');
+  });
+
+  it('persists the selected Codex model and reasoning effort', () => {
+    const s = new SettingsStore(file, fakeCipher);
+    s.applyPatch({
+      llm: { codex: { model: 'gpt-5.6-sol', reasoningEffort: 'high' } },
+    });
+
+    expect(new SettingsStore(file, fakeCipher).getPublic().llm.codex).toMatchObject({
+      model: 'gpt-5.6-sol',
+      reasoningEffort: 'high',
+    });
+  });
+
+  it('fills missing legacy Codex selection with luna and medium', () => {
+    writeFileSync(file, JSON.stringify({
+      version: 1,
+      llm: { codex: { cwd: '/tmp/project', reuseThread: false } },
+    }), 'utf8');
+
+    expect(new SettingsStore(file, fakeCipher).getPublic().llm.codex).toEqual({
+      cwd: '/tmp/project',
+      reuseThread: false,
+      model: 'gpt-5.6-luna',
+      reasoningEffort: 'medium',
+    });
   });
 
   it('persists and bounds assistant turn-taking settings', () => {
@@ -259,7 +289,12 @@ describe('SettingsStore', () => {
     const s = new SettingsStore(file, fakeCipher);
     expect(s.getPublic().llm.provider).toBe('codex');
     expect(s.getPublic().vision.provider).toBe('codex');
-    expect(s.getPublic().llm.codex).toEqual({ cwd: DEFAULT_CODEX_WORKING_DIRECTORY, reuseThread: true });
+    expect(s.getPublic().llm.codex).toEqual({
+      cwd: DEFAULT_CODEX_WORKING_DIRECTORY,
+      reuseThread: true,
+      model: 'gpt-5.6-luna',
+      reasoningEffort: 'medium',
+    });
   });
 
   it('fills missing fields with the new meeting and local Codex defaults', () => {
@@ -290,7 +325,12 @@ describe('SettingsStore', () => {
     expect(saved.llm.systemPrompt).toBe(INTERVIEW_SYSTEM_PROMPT);
     expect(saved.llm.provider).toBe('api');
     expect(saved.vision.provider).toBe('api');
-    expect(saved.llm.codex).toEqual({ cwd: '/tmp/explicit-project', reuseThread: false });
+    expect(saved.llm.codex).toEqual({
+      cwd: '/tmp/explicit-project',
+      reuseThread: false,
+      model: 'gpt-5.6-luna',
+      reasoningEffort: 'medium',
+    });
     expect(saved.recording.codexHook).toEqual({ enabled: false, prompt: '我的自定义 Hook' });
   });
 
@@ -310,7 +350,12 @@ describe('SettingsStore', () => {
     });
     const s2 = new SettingsStore(file, fakeCipher);
     expect(s2.getPublic().llm.provider).toBe('codex');
-    expect(s2.getPublic().llm.codex).toEqual({ cwd: '/tmp/project', reuseThread: false });
+    expect(s2.getPublic().llm.codex).toEqual({
+      cwd: '/tmp/project',
+      reuseThread: false,
+      model: 'gpt-5.6-luna',
+      reasoningEffort: 'medium',
+    });
     expect(s2.data.llm.baseUrl).toBe('https://api.deepseek.com/v1');
   });
 

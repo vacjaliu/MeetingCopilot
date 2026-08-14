@@ -78,6 +78,12 @@ export type ThemeMode = 'dark' | 'light' | 'system';
 export type UiLang = 'zh' | 'en';
 /** model provider: existing OpenAI-compatible API vs the user's local Codex login */
 export type AnswerProvider = 'api' | 'codex';
+export const CODEX_MODELS = ['gpt-5.6-luna', 'gpt-5.6-terra', 'gpt-5.6-sol'] as const;
+export type CodexModel = (typeof CODEX_MODELS)[number];
+export const CODEX_REASONING_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+export type CodexReasoningEffort = (typeof CODEX_REASONING_EFFORTS)[number];
+export const DEFAULT_CODEX_MODEL: CodexModel = 'gpt-5.6-luna';
+export const DEFAULT_CODEX_REASONING_EFFORT: CodexReasoningEffort = 'medium';
 export type SceneMode = 'interview' | 'meeting' | 'custom';
 /** Voice-turn policy. The session mode is explicit; it is never inferred from audio alone. */
 export type AssistantMode = 'voice' | 'meeting';
@@ -192,6 +198,10 @@ export interface SettingsFile {
       cwd?: string;
       /** reuse one persistent Codex thread per MeetingCopilot session */
       reuseThread?: boolean;
+      /** explicit model selected for MeetingCopilot-created Codex threads */
+      model?: CodexModel;
+      /** explicit reasoning effort selected for MeetingCopilot-created Codex threads */
+      reasoningEffort?: CodexReasoningEffort;
     };
   };
   vision: {
@@ -274,7 +284,7 @@ export interface PublicSettings {
     systemPrompt: string;
     scene: SceneMode;
     apiKeySet: boolean;
-    codex: { cwd: string; reuseThread: boolean };
+    codex: { cwd: string; reuseThread: boolean; model: CodexModel; reasoningEffort: CodexReasoningEffort };
   };
   vision: { provider: AnswerProvider; baseUrl?: string; model?: string; proxyUrl?: string; apiKeySet: boolean };
   /** personal knowledge base (resume/notes) loaded from an .md file */
@@ -314,7 +324,7 @@ export interface SettingsPatch {
     systemPrompt?: string;
     scene?: SceneMode;
     apiKey?: string;
-    codex?: { cwd?: string; reuseThread?: boolean };
+    codex?: { cwd?: string; reuseThread?: boolean; model?: CodexModel; reasoningEffort?: CodexReasoningEffort };
   };
   vision?: { provider?: AnswerProvider; baseUrl?: string; model?: string; proxyUrl?: string; apiKey?: string };
   asr?: {

@@ -1,4 +1,14 @@
-import type { AsrLanguage, KbSlot, PublicSettings } from '../../../shared/protocol';
+import {
+  CODEX_MODELS,
+  CODEX_REASONING_EFFORTS,
+} from '../../../shared/protocol';
+import type {
+  AsrLanguage,
+  CodexModel,
+  CodexReasoningEffort,
+  KbSlot,
+  PublicSettings,
+} from '../../../shared/protocol';
 import { INTERVIEW_SYSTEM_PROMPT, MEETING_SYSTEM_PROMPT } from '../../../shared/promptPresets';
 import { INTERVIEW_UPLOAD_LABELS, sceneAllowsInterviewMaterials } from '../../../shared/sceneContext';
 import { useT } from '../../i18n';
@@ -98,8 +108,33 @@ function MaterialSlot({ slot, name, chars, onPick, onClear }: {
 
 function CodexSettings({ draft, hint }: { draft: SettingsDraft; hint: string }) {
   const t = useT();
+  const zh = t.uiLang === 'zh';
+  const modelLabel = (model: CodexModel) => ({
+    'gpt-5.6-luna': zh ? 'Luna（速度优先）' : 'Luna (speed)',
+    'gpt-5.6-terra': zh ? 'Terra（均衡）' : 'Terra (balanced)',
+    'gpt-5.6-sol': zh ? 'Sol（能力优先）' : 'Sol (capability)',
+  })[model];
+  const reasoningLabel = (effort: CodexReasoningEffort) => ({
+    low: zh ? '低' : 'Low',
+    medium: zh ? '中' : 'Medium',
+    high: zh ? '高' : 'High',
+    xhigh: zh ? '超高' : 'Extra high',
+    max: zh ? '最大' : 'Maximum',
+  })[effort];
   return <>
     <div className="settings-hint">{hint}</div>
+    <div className="settings-row">
+      <label>{zh ? 'Codex 模型' : 'Codex model'}</label>
+      <select value={draft.codexModel} onChange={(event) => draft.setCodexModel(event.target.value as CodexModel)}>
+        {CODEX_MODELS.map((model) => <option key={model} value={model}>{modelLabel(model)} · {model}</option>)}
+      </select>
+    </div>
+    <div className="settings-row">
+      <label>{zh ? '推理强度' : 'Reasoning effort'}</label>
+      <select value={draft.codexReasoningEffort} onChange={(event) => draft.setCodexReasoningEffort(event.target.value as CodexReasoningEffort)}>
+        {CODEX_REASONING_EFFORTS.map((effort) => <option key={effort} value={effort}>{reasoningLabel(effort)}</option>)}
+      </select>
+    </div>
     <div className="settings-row">
       <label>{t.settings.codexCwd}</label>
       <div className="settings-path-row">
