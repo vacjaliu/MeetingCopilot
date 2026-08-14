@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import type {
   AnswerLang,
   AsrEvent,
@@ -40,6 +40,11 @@ import { StatusBar } from './components/StatusBar';
 import { AnswerSession, type AnswerTurn } from './components/AnswerSession';
 import { I18nProvider, getDict, type Dict } from './i18n';
 import { captureErrorDetail } from '../shared/captureError';
+import {
+  INITIAL_CAPTURE_LIFECYCLE,
+  captureLifecycleReducer,
+  visibleCapturePhase,
+} from './captureLifecycle';
 
 export interface AsrUiState {
   phase: 'loading' | 'ready' | 'error';
@@ -79,8 +84,12 @@ function migrateKbSlots(s: StoredSession, fallbackName: string): StoredSession {
 export function App() {
   const [settings, setSettings] = useState<PublicSettings | null>(null);
   const [asr, setAsr] = useState<AsrUiState>({ phase: 'loading', workerState: 'loading' });
-  const [captureState, setCaptureState] = useState<'idle' | 'starting' | 'recording' | 'paused'>('idle');
-  const [captureStarting, setCaptureStarting] = useState(false);
+  const [captureLifecycle, dispatchCapture] = useReducer(
+    captureLifecycleReducer,
+    INITIAL_CAPTURE_LIFECYCLE,
+  );
+  const captureState = visibleCapturePhase(captureLifecycle.phase);
+  const captureStarting = captureLifecycle.phase === 'starting';
   const [showSettings, setShowSettings] = useState(false);
   const [hud, setHud] = useState<HudStats>({ count: 0 });
   const [continuous, setContinuous] = useState(false);
@@ -103,7 +112,7 @@ export function App() {
   const answerLangRef = useRef<AnswerLang>('chinese');
   const requestSessionRef = useRef(new Map<string, string>());
   const loaded = useRef(false);
-  const captureStateRef = useRef(captureState);
+  const captureLifecycleRef = useRef(captureLifecycle);
   const activeRecordingRef = useRef<RecordingInfo | null>(null);
   const forcePersistUntilRef = useRef(0);
 
@@ -113,9 +122,17 @@ export function App() {
   tRef.current = t;
 
   settingsRef.current = settings;
-  captureStateRef.current = captureState;
+  captureLifecycleRef.current = captureLifecycle;
   sessionsRef.current = sessions;
   currentIdRef.current = currentId;
+
+  const transitionCapture = useCallback(
+    (action: Parameters<typeof captureLifecycleReducer>[1]) => {
+      captureLifecycleRef.current = captureLifecycleReducer(captureLifecycleRef.current, action);
+      dispatchCapture(action);
+    },
+    [],
+  );
 
   const current = useMemo(
     () => sessions.find((s) => s.id === currentId) ?? null,
@@ -433,14 +450,25 @@ export function App() {
       if (event.kind === 'started') {
         setRecordingInfo(event.info);
         activeRecordingRef.current = event.info;
+        dispatchCapture({ type: 'archive-event', status: 'recording' });
         setRecordingNotice(null);
       } else if (event.kind === 'stopped' || event.kind === 'recovered') {
         setRecordingInfo(event.info);
-        if (event.kind === 'stopped') activeRecordingRef.current = null;
+        if (event.kind === 'stopped') {
+          activeRecordingRef.current = null;
+          dispatchCapture({ type: 'archive-event', status: 'stopped' });
+        }
       } else {
         if (event.info) {
           setRecordingInfo(event.info);
-          if (event.info.status === 'failed') activeRecordingRef.current = null;
+          if (event.info.status === 'failed') {
+            activeRecordingRef.current = null;
+            dispatchCapture({ type: 'archive-event', status: 'failed' });
+          } else if (event.info.status === 'paused') {
+            dispatchCapture({ type: 'archive-event', status: 'paused' });
+          } else if (event.info.status === 'recording') {
+            dispatchCapture({ type: 'archive-event', status: 'recording' });
+          }
         }
         if ('message' in event) setRecordingNotice(event.message);
       }
@@ -574,8 +602,9 @@ export function App() {
 
   const startCapture = useCallback(async () => {
     const cfg = settingsRef.current;
-    const previous = captureStateRef.current;
-    if (!cfg || previous === 'recording' || previous === 'starting') return;
+    const phase = captureLifecycleRef.current.phase;
+    if (!cfg || (phase !== 'idle' && phase !== 'paused')) return;
+    const previous: 'idle' | 'paused' = phase;
     const inputs = cfg.audio.inputs.filter((input) => input.enabled);
     if (!inputs.length) {
       setRecordingNotice('请先在设置中启用至少一个音频输入');
@@ -584,9 +613,11 @@ export function App() {
     // A new attempt owns the capture notice. ASR engine errors remain in
     // asr.lastError and are never confused with stale input-start failures.
     setRecordingNotice(null);
-    setCaptureStarting(true);
-    setCaptureState('starting');
-    captureStateRef.current = 'starting';
+    transitionCapture({
+      type: 'start-begin',
+      resuming: previous === 'paused',
+      archiveEnabled: cfg.recording.enabled,
+    });
     let archiveStarted = previous === 'paused';
     try {
       const session = sessionsRef.current.find((item) => item.id === currentIdRef.current);
@@ -596,64 +627,120 @@ export function App() {
         if (info) {
           setRecordingInfo(info);
           activeRecordingRef.current = info;
+          transitionCapture({ type: 'archive-active' });
         }
       } else if (previous !== 'paused') {
         activeRecordingRef.current = null;
       }
       const started = await startConfiguredInputs(inputs);
       if (started === 0) throw new Error('所有音频输入均启动失败');
+      transitionCapture({ type: 'inputs-started' });
       if (previous === 'paused' && archiveStarted) {
         const info = await window.mc.resumeRecording();
         if (info) {
           setRecordingInfo(info);
           activeRecordingRef.current = info;
+          transitionCapture({ type: 'archive-active' });
         }
       }
       window.mc.captureStarted();
-      setCaptureState('recording');
-      captureStateRef.current = 'recording';
+      transitionCapture({ type: 'capture-active' });
       setRecordingNotice(started < inputs.length ? `已启动 ${started}/${inputs.length} 个音频输入` : null);
       prewarm(true);
     } catch (error) {
-      await stopInputCaptures();
-      if (archiveStarted && previous !== 'paused') await window.mc.stopRecording({ error: (error as Error).message });
+      const failures = [captureErrorDetail(error)];
+      try {
+        await stopInputCaptures();
+      } catch (cleanupError) {
+        failures.push(`停止输入失败：${captureErrorDetail(cleanupError)}`);
+      }
+      if (archiveStarted && previous !== 'paused') {
+        try {
+          await window.mc.stopRecording({ error: failures[0] });
+        } catch (archiveError) {
+          failures.push(`结束归档失败：${captureErrorDetail(archiveError)}`);
+        }
+      }
       if (previous !== 'paused') activeRecordingRef.current = null;
-      const message = tRef.current.app.captureStartFail(captureErrorDetail(error));
+      const detail = failures.join('；');
+      const message = tRef.current.app.captureStartFail(detail);
       setRecordingNotice(message);
-      setCaptureState(previous === 'paused' ? 'paused' : 'idle');
-      captureStateRef.current = previous === 'paused' ? 'paused' : 'idle';
-    } finally {
-      setCaptureStarting(false);
+      transitionCapture({
+        type: 'start-failed',
+        previous,
+        error: detail,
+        archiveFailed: archiveStarted && previous !== 'paused',
+      });
     }
-  }, [prewarm, startConfiguredInputs, stopInputCaptures]);
+  }, [prewarm, startConfiguredInputs, stopInputCaptures, transitionCapture]);
+
+  const settleCapture = useCallback(async (
+    mode: 'pause' | 'stop',
+  ): Promise<{ info: RecordingInfo | null; errors: string[] }> => {
+    const phase = captureLifecycleRef.current.phase;
+    if (mode === 'pause' ? phase !== 'recording' : phase === 'idle' || phase === 'stopping') {
+      return { info: null, errors: [] };
+    }
+    transitionCapture({ type: 'shutdown-begin', mode });
+    setRecordingNotice(recordingNoticeForPhase('draining'));
+    const errors: string[] = [];
+    let info: RecordingInfo | null = null;
+    try {
+      try {
+        await stopInputCaptures();
+        transitionCapture({ type: 'inputs-settled' });
+      } catch (error) {
+        const message = `停止音频输入失败：${captureErrorDetail(error)}`;
+        errors.push(message);
+        transitionCapture({ type: 'inputs-settled', error: message });
+      }
+
+      try {
+        const drained = await window.mc.captureStopped();
+        if (drained) {
+          transitionCapture({ type: 'drain-settled', result: 'drained' });
+        } else {
+          const message = '等待最终转写超时；已使用当前逐字稿继续收尾';
+          errors.push(message);
+          transitionCapture({ type: 'drain-settled', result: 'timed-out', error: message });
+        }
+      } catch (error) {
+        const message = `ASR 收尾失败：${captureErrorDetail(error)}`;
+        errors.push(message);
+        transitionCapture({ type: 'drain-settled', result: 'failed', error: message });
+      }
+
+      if (activeRecordingRef.current) {
+        try {
+          info = mode === 'pause'
+            ? await window.mc.pauseRecording()
+            : await window.mc.stopRecording();
+          if (info) setRecordingInfo(info);
+          transitionCapture({
+            type: 'archive-settled',
+            result: mode === 'pause' ? 'paused' : 'stopped',
+          });
+        } catch (error) {
+          const message = `${mode === 'pause' ? '暂停' : '停止'}归档失败：${captureErrorDetail(error)}`;
+          errors.push(message);
+          transitionCapture({ type: 'archive-settled', result: 'failed', error: message });
+        }
+      }
+    } finally {
+      if (mode === 'stop') activeRecordingRef.current = null;
+      const error = errors.length ? errors.join('；') : undefined;
+      transitionCapture({ type: 'shutdown-complete', mode, error });
+      setRecordingNotice(error ?? recordingNoticeForPhase('settled'));
+    }
+    return { info, errors };
+  }, [stopInputCaptures, transitionCapture]);
 
   const pauseCapture = useCallback(async () => {
-    if (captureStateRef.current !== 'recording') return;
-    await stopInputCaptures();
-    setRecordingNotice(recordingNoticeForPhase('draining'));
-    await window.mc.captureStopped();
-    const info = await window.mc.pauseRecording();
-    if (info) {
-      setRecordingInfo(info);
-    }
-    setCaptureState('paused');
-    captureStateRef.current = 'paused';
-    setRecordingNotice(recordingNoticeForPhase('settled'));
-  }, [stopInputCaptures]);
+    await settleCapture('pause');
+  }, [settleCapture]);
 
   const stopCapture = useCallback(async () => {
-    if (captureStateRef.current === 'idle') return;
-    await stopInputCaptures();
-    setRecordingNotice(recordingNoticeForPhase('draining'));
-    await window.mc.captureStopped();
-    const info = await window.mc.stopRecording();
-    if (info) {
-      setRecordingInfo(info);
-    }
-    activeRecordingRef.current = null;
-    setCaptureState('idle');
-    captureStateRef.current = 'idle';
-    setRecordingNotice(recordingNoticeForPhase('settled'));
+    const { info } = await settleCapture('stop');
     const cfg = settingsRef.current;
     if (!info || info.status !== 'stopped' || !cfg?.recording.codexHook?.enabled) return;
     const session = sessionsRef.current.find((item) => item.id === info.sessionId);
@@ -695,7 +782,7 @@ export function App() {
       }));
       setRecordingNotice(`Codex 执行失败：${message}`);
     }
-  }, [appendTurn, currentMaterial, patchSession, stopInputCaptures]);
+  }, [appendTurn, currentMaterial, patchSession, settleCapture]);
 
   const setSeg = useCallback(
     (segId: number, patch: Partial<TranscriptSegment>) => {

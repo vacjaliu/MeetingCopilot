@@ -11,9 +11,9 @@ MeetingCopilot 诞生于 Windows：通过**系统回环音频**直接采集对�
 | 操作系统 | Windows 10 / 11 |
 | 运行时 | Node.js ≥ 20 与 npm |
 | 大模型 | 任意 OpenAI 兼容 API key——推荐 DeepSeek |
-| 本地流式转录（默认） | Python 3.10 conda 环境 + `funasr` + `torch`，建议 NVIDIA 显卡 |
+| 本地流式转录（可选） | Python 3.10 conda 环境 + `funasr` + `torch`，建议 NVIDIA 显卡 |
 | 本地 Whisper（离线兜底） | `whisper-large-v3-turbo` ONNX 权重，支持 DirectML 的显卡 |
-| 云端转录（可选） | 阿里云百炼（DashScope）key，或 MiMo key |
+| 云端转录 | 默认使用豆包输入法非官方免 Key 协议；官方服务需要各自的 API Key |
 
 ## 安装与启动
 
@@ -33,7 +33,7 @@ start.bat          # 或 npm start
 
 默认在 **设置 → 音频输入** 中启用标注为“对方”的整机回环音频和标注为“我”的本地麦克风。点击顶栏红色录音按钮后，两路独立采集、转录并保存音轨；还可以继续添加其他输入设备。
 
-## 本地流式 FunASR（默认转录后端）
+## 本地流式 FunASR
 
 ```bash
 conda create -n funasr python=3.10 -y

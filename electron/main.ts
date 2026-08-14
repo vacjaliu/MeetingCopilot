@@ -33,7 +33,7 @@ import { chatOnce, chatStream, type ChatResult } from './llm/adapter';
 import { visionChatStream } from './llm/vision';
 import { CodexAppServerClient, serializeCodexMessages } from './codex/appServerClient';
 import { AppAudioCaptureHost } from './appAudioCaptureHost';
-import { RecordingArchiveManager } from './recording/archiveManager';
+import { RecordingArchiveHost } from './recording/host';
 import { expandRecordingHookPrompt, recordingHookPaths } from '../shared/recordingHook';
 import { sceneAllowsInterviewMaterials } from '../shared/sceneContext';
 import {
@@ -105,13 +105,15 @@ function bootstrap(): void {
   let settings: SettingsStore;
   let knowledge: KnowledgeStore;
   let sessionStore: SessionStore;
-  let recorder: RecordingArchiveManager;
+  let recorder: RecordingArchiveHost;
   let speakerProfiles: SpeakerProfileStore;
   const speakerEmbeddings = new SpeakerEmbeddingHost();
   let speakerAttribution: SpeakerAttributionService;
   let osLang: UiLang = 'zh';
   const asr = new AsrHost();
-  const audioHelperPath = join(__dirname, '../native/meetingcopilot-audio-capture');
+  const audioHelperPath = app.isPackaged
+    ? join(process.resourcesPath, 'app.asar.unpacked/out/native/meetingcopilot-audio-capture')
+    : join(__dirname, '../native/meetingcopilot-audio-capture');
   const appAudioLister = new AppAudioCaptureHost(audioHelperPath, () => undefined);
   const appAudioCaptures = new Map<string, AppAudioCaptureHost>();
   const sidecar = new FunasrSidecar();
@@ -195,7 +197,8 @@ function bootstrap(): void {
     const port = opts.backend === 'cloud-realtime' ? parseLocalWsPort(opts.cloud?.baseUrl) : null;
     if (port) {
       try {
-        await sidecar.ensureRunning(port, app.getAppPath(), opts.cloud?.model);
+        const sidecarRoot = app.isPackaged ? process.resourcesPath : app.getAppPath();
+        await sidecar.ensureRunning(port, sidecarRoot, opts.cloud?.model);
         console.log(`[sidecar] local funasr ready on :${port}`);
       } catch (e) {
         const message = T().sidecarFail((e as Error).message);
@@ -342,7 +345,7 @@ function bootstrap(): void {
     }
   }
 
-  app.whenReady().then(() => {
+  app.whenReady().then(async () => {
     // users who never chose a UI language get their OS language (zh → zh, else en)
     osLang = app.getLocale().toLowerCase().startsWith('zh') ? 'zh' : 'en';
     settings = new SettingsStore(join(app.getPath('userData'), 'settings.json'), cipher(), osLang);
@@ -365,13 +368,25 @@ function bootstrap(): void {
     knowledge = new KnowledgeStore(join(app.getPath('userData'), 'knowledge.md'));
     sessionStore = new SessionStore(join(app.getPath('userData'), 'sessions.json'));
     const defaultRecordingDir = join(app.getPath('documents'), 'MeetingCopilot Recordings');
-    recorder = new RecordingArchiveManager(defaultRecordingDir);
-    const recoveryRoots = new Set([defaultRecordingDir, settings.data.recording.directory].filter(Boolean));
-    for (const root of recoveryRoots) {
-      for (const info of recorder.recoverIncomplete(root)) {
-        sendRecordingEvent({ kind: 'recovered', info });
+    recorder = new RecordingArchiveHost();
+    recorder.onEvent(sendRecordingEvent);
+    await recorder.startWorker(defaultRecordingDir);
+    const recoveryRoots = new Set(
+      [defaultRecordingDir, settings.data.recording.directory]
+        .filter((root): root is string => Boolean(root)),
+    );
+    // Recovery is isolated in the recording utility process and deliberately
+    // kept off the window-creation critical path. The legacy directory scan is
+    // still supported, but it can no longer block Electron's main event loop.
+    void Promise.all([...recoveryRoots].map(async (root) => {
+      try {
+        for (const info of await recorder.recoverIncomplete(root)) {
+          sendRecordingEvent({ kind: 'recovered', info });
+        }
+      } catch (error) {
+        console.warn(`[recording] recovery skipped for ${root}: ${(error as Error).message}`);
       }
-    }
+    }));
 
     // Grant the first display and system loopback directly. Electron 41's
     // experimental macOS system picker can leave getDisplayMedia pending
@@ -395,8 +410,7 @@ function bootstrap(): void {
       IPC.capturePcm,
       (_e, buf: ArrayBuffer, captureTs: number, channel: 'them' | 'me', source?: import('../shared/protocol').AudioSourceRef) => {
         const role = channel === 'me' ? 'me' : 'them';
-        const failed = recorder.writePcm(role, buf, captureTs, source, source?.inputId);
-        if (failed) sendRecordingEvent({ kind: 'error', info: failed, message: failed.warnings.at(-1) ?? '录音写入失败' });
+        recorder.writePcm(role, buf, captureTs, source, source?.inputId);
         asr.sendPcm(buf, captureTs, role, source);
       },
     );
@@ -407,8 +421,7 @@ function bootstrap(): void {
         const old = appAudioCaptures.get(input.inputId);
         if (old) await old.stop();
         const host = new AppAudioCaptureHost(audioHelperPath, (buf, captureTs, source) => {
-          const failed = recorder?.writePcm(input.role, buf, captureTs, source, input.inputId);
-          if (failed) sendRecordingEvent({ kind: 'error', info: failed, message: failed.warnings.at(-1) ?? '录音写入失败' });
+          recorder?.writePcm(input.role, buf, captureTs, source, input.inputId);
           asr.sendPcm(buf, captureTs, input.role, source);
         });
         appAudioCaptures.set(input.inputId, host);
@@ -432,10 +445,10 @@ function bootstrap(): void {
     });
     ipcMain.handle(
       IPC.recordingStart,
-      (_e, input: { sessionId: string; sessionName: string }): RecordingInfo | null => {
+      async (_e, input: { sessionId: string; sessionName: string }): Promise<RecordingInfo | null> => {
         if (!settings.data.recording.enabled) return null;
         try {
-          const info = recorder.start({
+          const info = await recorder.start({
             sessionId: input.sessionId,
             sessionName: input.sessionName,
             rootDir: settings.data.recording.directory || defaultRecordingDir,
@@ -451,20 +464,20 @@ function bootstrap(): void {
         }
       },
     );
-    ipcMain.handle(IPC.recordingPause, (): RecordingInfo | null => {
-      const info = recorder.pause();
+    ipcMain.handle(IPC.recordingPause, async (): Promise<RecordingInfo | null> => {
+      const info = await recorder.pause();
       if (info) sendRecordingEvent({ kind: 'paused', info });
       return info;
     });
-    ipcMain.handle(IPC.recordingResume, (): RecordingInfo | null => {
-      const info = recorder.resume();
+    ipcMain.handle(IPC.recordingResume, async (): Promise<RecordingInfo | null> => {
+      const info = await recorder.resume();
       if (info) sendRecordingEvent({ kind: 'resumed', info });
       return info;
     });
     ipcMain.handle(
       IPC.recordingStop,
-      (_e, input?: { error?: string }): RecordingInfo | null => {
-        const info = input?.error ? recorder.fail(input.error) : recorder.stop();
+      async (_e, input?: { error?: string }): Promise<RecordingInfo | null> => {
+        const info = await recorder.stop(input?.error);
         if (info) {
           if (input?.error) sendRecordingEvent({ kind: 'error', info, message: input.error });
           else sendRecordingEvent({ kind: 'stopped', info });
@@ -474,12 +487,12 @@ function bootstrap(): void {
     );
     ipcMain.handle(
       IPC.recordingTranscriptAudit,
-      (_e, input: TranscriptAuditRequest): TranscriptAuditResult => recorder.appendTranscriptAudit(input),
+      (_e, input: TranscriptAuditRequest): Promise<TranscriptAuditResult> => recorder.appendTranscriptAudit(input),
     );
     ipcMain.on(IPC.recordingWarn, (_e, message: string, inputId?: string) => {
       if (!message.trim()) return;
       if (inputId) recorder.markInputFailed(inputId, message.trim());
-      else recorder.addWarning(message.trim());
+      else void recorder.addWarning(message.trim());
       sendRecordingEvent({ kind: 'warning', message: message.trim(), info: recorder.active ?? undefined });
     });
     ipcMain.handle(IPC.recordingPickDir, async () => {
@@ -575,7 +588,7 @@ function bootstrap(): void {
         keepWarmTimer = null;
       }
       const drained = await asr.flushAndWait();
-      if (!drained) recorder.addWarning('等待最终转写超时；将使用当前已落盘脚本继续');
+      if (!drained) void recorder.addWarning('等待最终转写超时；将使用当前已落盘脚本继续');
       return drained;
     });
     ipcMain.handle(IPC.settingsGet, () => publicSettings());
@@ -854,7 +867,7 @@ function bootstrap(): void {
         if (!config?.enabled) return { runId: payload.recording.runId, status: 'skipped' };
         const endedAt = payload.recording.endedAt ?? Date.now();
         const paths = recordingHookPaths(payload.recording.dir);
-        if (!recorder.beginHook(payload.recording.runId, {
+        if (!await recorder.beginHook(payload.recording.runId, {
           startedAt: Date.now(),
           transcriptPath: paths.transcriptPath,
           manifestPath: paths.manifestPath,
@@ -891,7 +904,7 @@ function bootstrap(): void {
             onThread: () => undefined,
             onDelta: () => undefined,
           });
-          recorder.finishHook(payload.recording.runId, {
+          await recorder.finishHook(payload.recording.runId, {
             status: 'succeeded',
             threadId: result.threadId,
           });
@@ -903,7 +916,7 @@ function bootstrap(): void {
           };
         } catch (error) {
           const message = ((error as Error).message || T().codexUnavailable).slice(0, 1000);
-          recorder.finishHook(payload.recording.runId, { status: 'failed', error: message });
+          await recorder.finishHook(payload.recording.runId, { status: 'failed', error: message }).catch(() => undefined);
           return { runId: payload.recording.runId, status: 'failed', error: message };
         }
       },
@@ -1159,9 +1172,9 @@ function bootstrap(): void {
     event.preventDefault();
     quitting = true;
     globalShortcut.unregisterAll();
-    recorder?.stop();
     codex.stop();
     shutdownPromise = Promise.allSettled([
+      recorder?.shutdown(),
       asr.stop(),
       speakerEmbeddings.stop(),
       sidecar.stop(),

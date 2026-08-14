@@ -25,9 +25,9 @@ Engineering details live in the [port SDD](macos-port-sdd.md).
 | OS | Apple-silicon macOS 14+ |
 | Runtime | Node.js ≥ 20 and npm |
 | LLM | Any OpenAI-compatible API key — DeepSeek recommended |
-| Local streaming ASR *(default)* | Python 3.10/3.11 in a project `.venv`; Apple MPS with CPU fallback |
+| Local streaming ASR *(optional)* | Python 3.10/3.11 in a project `.venv`; Apple MPS with CPU fallback |
 | System-audio capture | built-in full-system and per-app capture; optional [BlackHole](https://github.com/ExistentialAudio/BlackHole) fallback |
-| Cloud ASR *(optional)* | Alibaba Cloud DashScope API key, or a MiMo key |
+| Cloud ASR | Default unofficial keyless Doubao Input Method protocol; official providers require their own API keys |
 
 ## Install & run
 
@@ -76,7 +76,7 @@ Echo cancellation / noise suppression / auto gain are disabled on this channel
 so the virtual device's PCM arrives untouched; the separate **🎤** channel keeps
 normal microphone processing for your own voice.
 
-## Local streaming FunASR (default ASR backend)
+## Local streaming FunASR
 
 Validated project-local setup on Apple silicon:
 

@@ -23,6 +23,7 @@ import type {
 } from './engine';
 import type { CloudAsrConfig } from './cloudEngine';
 import { f32ToPcm16 } from './aliyunRealtimeEngine';
+import { formatDoubaoConnectivityError } from './connectivityDiagnostics';
 
 const FULL_CLIENT_REQUEST = 0x1;
 const AUDIO_ONLY_REQUEST = 0x2;
@@ -194,8 +195,10 @@ class DoubaoRtSession implements StreamingSession {
   private openResolve!: (opened: boolean) => void;
   private readonly openPromise: Promise<boolean>;
   private readonly watchdog: NodeJS.Timeout;
+  private readonly apiKey: string;
 
   constructor(cfg: CloudAsrConfig, private readonly cb: StreamingSessionCallbacks) {
+    this.apiKey = cfg.apiKey;
     this.openPromise = new Promise<boolean>((resolve) => { this.openResolve = resolve; });
     this.ws = new WebSocket(cfg.baseUrl, {
       headers: {
@@ -223,6 +226,11 @@ class DoubaoRtSession implements StreamingSession {
 
     this.ws.on('upgrade', (response) => {
       this.logId = String(response.headers['x-tt-logid'] ?? '');
+    });
+    this.ws.on('unexpected-response', (_request, response) => {
+      this.logId = String(response.headers['x-tt-logid'] ?? '');
+      response.resume();
+      this.fail(`WebSocket handshake rejected (HTTP ${response.statusCode ?? 'unknown'})${this.logSuffix()}`);
     });
     this.ws.on('open', () => {
       this.openResolve(true);
@@ -303,7 +311,7 @@ class DoubaoRtSession implements StreamingSession {
     clearInterval(this.watchdog);
     this.settleFinish();
     try { this.ws.terminate(); } catch { /* already closed */ }
-    this.cb.onError(message);
+    this.cb.onError(formatDoubaoConnectivityError('doubao-speech2', message, [this.apiKey]));
   }
 
   private settleFinish(): void {

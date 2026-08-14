@@ -222,7 +222,7 @@ const zh = {
       '标题栏可选择全部系统声音、一个正在运行的应用，或普通输入。单应用模式由本机 ScreenCaptureKit 隔离，转录会显示 Chrome、QQ、Zoom 等应用名；BlackHole 可作为兼容回退。',
     asrBackend: '转录后端',
     asrLocalGroup: '本地（免费·隐私）',
-    asrLocalRealtime: '本地流式 FunASR（边说边出字，引擎自动启动，默认）',
+    asrLocalRealtime: '本地流式 FunASR（边说边出字，引擎自动启动）',
     asrLocalWhisper: '本地 Whisper turbo（离线兜底）',
     asrCloudGroup: '云端（需 key）',
     asrCloudRealtime: '云端流式（豆包语音 / 阿里云百炼）',

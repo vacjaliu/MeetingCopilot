@@ -19,9 +19,9 @@ macOS 版保留了完整链路——流式转录、提词式回答、简历/JD �
 | 操作系统 | Apple 芯片 macOS 14+ |
 | 运行时 | Node.js ≥ 20 与 npm |
 | 大模型 | 任意 OpenAI 兼容 API key——推荐 DeepSeek |
-| 本地流式转录（默认） | 项目 `.venv` 里的 Python 3.10/3.11；Apple MPS，自动 CPU 回退 |
+| 本地流式转录（可选） | 项目 `.venv` 里的 Python 3.10/3.11；Apple MPS，自动 CPU 回退 |
 | 系统声音采集 | 内置全系统与单应用采集；[BlackHole](https://github.com/ExistentialAudio/BlackHole) 为可选回退 |
-| 云端转录（可选） | 阿里云百炼（DashScope）key，或 MiMo key |
+| 云端转录 | 默认使用豆包输入法非官方免 Key 协议；官方服务需要各自的 API Key |
 
 ## 安装与启动
 
@@ -55,7 +55,7 @@ npm start
 
 “输入设备”关闭回声消除/降噪/自动增益，虚拟设备的 PCM 原样进入转录；本地麦克风作为另一个可配置输入保留正常语音处理，默认标注为“我”。
 
-## 本地流式 FunASR（默认转录后端）
+## 本地流式 FunASR
 
 Apple 芯片上已验证的项目内环境：
 

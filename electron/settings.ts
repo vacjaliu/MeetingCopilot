@@ -138,9 +138,9 @@ export function defaultSettings(platform: string = process.platform): SettingsFi
     vision: { provider: 'codex' },
     asr: {
       language: 'auto',
-      // default = local Fun-ASR-Nano via the auto-spawned sidecar: free,
-      // private, zh+en good with punctuation (user decision 2026-07-10)
-      backend: 'local-realtime',
+      // Default to the keyless Doubao Input Method protocol. This only affects
+      // fresh profiles; loadFromDisk keeps every existing user's stored choice.
+      backend: 'doubao-ime',
       cloud: {},
       realtime: {},
       localRealtime: { model: 'fun-asr-nano' },

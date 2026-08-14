@@ -31,7 +31,7 @@
 ## 功能亮点
 
 - 🎧 **直接听对方的声音，不进会**：Windows 采集系统回环音频；macOS 可采集全部系统声音，也可通过内置的本地 ScreenCaptureKit 辅助程序精确隔离一个正在运行的应用（Chrome、QQ、Zoom 等），BlackHole 仍可作为输入设备回退。麦克风为独立通道，可单独转录你自己的发言。
-- ⚡ **流式转录，多种后端随心切**：本地 FunASR 流式（默认，免费且隐私，Python 引擎由应用自动拉起回收）· 本地 Whisper turbo（离线兜底，DirectML GPU）· 豆包输入法非官方协议（免 key）· 豆包语音 2.0 官方 API · 阿里云 `fun-asr-realtime` · MiMo 按段。说话中即出灰色实时字幕。
+- ⚡ **流式转录，多种后端随心切**：豆包输入法非官方协议（默认、免 key）· 本地 FunASR 流式（免费且隐私，Python 引擎由应用自动拉起回收）· 本地 Whisper turbo（离线兜底，DirectML GPU）· 豆包语音 2.0 官方 API · 阿里云 `fun-asr-realtime` · MiMo 按段。说话中即出灰色实时字幕。
 - 💾 **录音与带时间逐字稿实时存盘**：点「开始」默认同时录制对方和我的独立 16 kHz 音轨，并持续写入 JSONL、Markdown 和实时 partial 检查点。两个 WAV 共用同一时间轴；应用异常退出后会修复 WAV 头并标记恢复状态。
 - 🌍 **中英双语开箱即用**：一场会里中英夹着说，转录自动识别语言切换，不用动任何设置；答案语言点一下 `答:EN` 就切成英文提词，照样贴合你的简历——外企英文面试直接用。
 - 🌐 **界面中英文一键切换**：按钮、提示、对话框、状态栏全部有中英两套文案，在 *设置 → 外观 → 界面语言* 里切换；首次启动自动跟随系统语言。界面语言与答案语言互相独立——可以英文界面配中文答案，反之亦然。
@@ -68,9 +68,9 @@
 | 操作系统 | Windows 10 / 11，或 Apple 芯片 macOS 14+ |
 | 运行时 | Node.js ≥ 20 与 npm |
 | 大模型 | 任意 OpenAI 兼容 API key——推荐 DeepSeek（快、便宜、带前缀缓存） |
-| 本地流式转录（默认） | Python 3.10/3.11 + `funasr` + `torch`；支持 CUDA、Apple MPS 或 CPU 回退 |
+| 本地流式转录（可选） | Python 3.10/3.11 + `funasr` + `torch`；支持 CUDA、Apple MPS 或 CPU 回退 |
 | 本地 Whisper（离线兜底） | `whisper-large-v3-turbo` ONNX 权重；Windows 用 DirectML，其他平台用 CPU |
-| 云端转录（可选） | 豆包语音 API Key、阿里云百炼（DashScope）key，或 MiMo key |
+| 云端转录 | 默认使用豆包输入法非官方免 Key 协议；豆包语音、阿里云百炼和 MiMo 官方服务需要各自的 API Key |
 
 ## 快速开始
 
@@ -85,7 +85,7 @@ npm start          # 跨平台；Windows 也可使用 start.bat
 首次使用：
 
 1. 打开 **⚙ 设置** → 选 *DeepSeek* 预设 → 填入你的 API key → 保存。
-2. 选转录后端（见下节）。默认的*本地流式 FunASR* 只需一次性配好 Python 环境；云端后端只要填 key。
+2. 新安装默认使用豆包输入法非官方免 Key 协议；如需更换，可在设置中选择本地 FunASR、官方豆包语音或其他后端。本地 FunASR 需要一次性配置 Python 环境。
 3. 点 **▶ 开始**——对方说的每句话出现在左栏。点气泡上的 **⚡答**，或打开 **持续答** 让提问自动触发回答。
 4. 点 **📄 / 📋** 导入你的简历和岗位 JD，回答会牢牢贴合你的真实经历。
 
@@ -108,19 +108,19 @@ npm start          # 跨平台；Windows 也可使用 start.bat
 
 | 后端 | 延迟 | 费用 | 隐私 | 说明 |
 |---|---|---|---|---|
-| **本地 FunASR 流式**（默认） | ~1.2–1.8 s | 免费 | ✅ 完全本地 | `Fun-ASR-Nano`（中英双优+标点）或 `paraformer` 真流式（纯中文，字幕更跟手） |
+| 本地 FunASR 流式 | ~1.2–1.8 s | 免费 | ✅ 完全本地 | `Fun-ASR-Nano`（中英双优+标点）或 `paraformer` 真流式（纯中文，字幕更跟手） |
 | 本地 Whisper turbo | Windows 支持的 GPU 上约 2 s | 免费 | ✅ 完全本地 | Windows 用 DirectML；其他平台 CPU 回退 |
-| 豆包输入法协议（非官方） | 实时流式 | 当前免 API Key | 云端 | 匿名设备注册 + 短期凭据；非官方、可能随时失效 |
+| **豆包输入法协议（非官方，默认）** | 实时流式 | 当前免 API Key | 云端 | 匿名设备注册 + 短期凭据；非官方、可能随时失效 |
 | 豆包语音 2.0 | 实时逐字 | 按量 / 并发 | 云端 | 优化双向流式 + 二遍识别，兼顾实时字幕和最终准确率 |
 | 阿里云 `fun-asr-realtime` | 最佳 | 按量 | 云端 | 逐字流式，服务端断句带标点 |
 | MiMo 按段 | ~1 s/段 | 按量 | 云端 | 简单的按句云端转录 |
 
-### 本地流式 FunASR（默认）
+### 本地流式 FunASR
 
 一次性配好 Python 环境后，应用会**自动拉起并回收**引擎（`tools/funasr_stream_server.py`，`ws://127.0.0.1:10097`）——在设置里选中预设即可。当前选中的模型首次运行时从 ModelScope 自动下载（paraformer 约 880 MB，Nano 约 1.7 GB）。`--device auto` 自动选择 CUDA / Apple MPS / CPU，失败自动退回 CPU。
 
-- **Windows**（conda 环境，NVIDIA 显卡）：见 [docs/windows/SETUP.zh-CN.md](docs/windows/SETUP.zh-CN.md#本地流式-funasr默认转录后端)
-- **macOS**（项目 `.venv`，Apple MPS）：见 [docs/macos/SETUP.zh-CN.md](docs/macos/SETUP.zh-CN.md#本地流式-funasr默认转录后端)
+- **Windows**（conda 环境，NVIDIA 显卡）：见 [docs/windows/SETUP.zh-CN.md](docs/windows/SETUP.zh-CN.md#本地流式-funasr)
+- **macOS**（项目 `.venv`，Apple MPS）：见 [docs/macos/SETUP.zh-CN.md](docs/macos/SETUP.zh-CN.md#本地流式-funasr)
 
 Python 装在别处时，设置环境变量 `MC_FUNASR_PYTHON` 指向完整路径即可。
 
@@ -130,10 +130,20 @@ Python 装在别处时，设置环境变量 `MC_FUNASR_PYTHON` 指向完整路�
 
 ### 云端
 
-- **豆包输入法协议（非官方、免 API Key）**：设置中直接选择即可。首次启用会模拟匿名设备注册，把短期凭据缓存到应用 `userData/doubao-ime/credentials.json`（目录权限 `0700`、文件权限 `0600`），然后通过豆包输入法的 WebSocket + Protobuf + Opus 云端链路转写。它不会调用已安装输入法 App 的本地 API；协议来自逆向分析和社区实现，不受官方支持，不保证长期免费、稳定或合规适用于生产，音频会发送到豆包云端。
+- **豆包输入法协议（非官方、免 API Key，默认）**：新安装默认使用；已有设置保持原选择。首次启用会模拟匿名设备注册，把短期凭据缓存到应用 `userData/doubao-ime/credentials.json`（目录权限 `0700`、文件权限 `0600`），然后通过豆包输入法的 WebSocket + Protobuf + Opus 云端链路转写。它不会调用已安装输入法 App 的本地 API；协议来自逆向分析和社区实现，不受官方支持，不保证长期免费、稳定或合规适用于生产，音频会发送到豆包云端。
 - **豆包语音 2.0**：在设置中选择“豆包语音 2.0（双向流式优化版）”，填入新版火山引擎控制台生成的 API Key。预设地址为 `wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async`，小时版 Resource ID 为 `volc.seedasr.sauc.duration`；若购买的是并发版，改为 `volc.seedasr.sauc.concurrent`。协议与鉴权说明见[火山引擎官方文档](https://www.volcengine.com/docs/6561/1354869)。
 - **阿里云百炼**：地址 `wss://dashscope.aliyuncs.com/api-ws/v1/inference`，模型 `fun-asr-realtime` 或 `paraformer-realtime-v2`。
 - **MiMo**：`https://api.xiaomimimo.com/v1`，模型 `mimo-v2.5-asr`。
+
+真实连通性诊断会复用构建后的流式 worker 和中英文夹具，输出脱敏后的错误分类、修复动作、首次 partial/final 以及尾字延迟；不会打印 API Key 或输入法凭据内容：
+
+```bash
+npm run build
+MC_RT_KEY='<火山引擎 API Key>' npm run diagnose:asr:doubao:speech2
+npm run diagnose:asr:doubao:ime
+```
+
+Speech 2.0 默认诊断小时版；并发版可加 `MC_RT_MODEL=volc.seedasr.sauc.concurrent`。输入法诊断默认复用 MeetingCopilot 的凭据缓存，也可通过 `MC_DOUBAO_IME_CREDENTIALS` 指定仅用于诊断的缓存路径。
 
 ![设置面板](docs/settings.png)
 
@@ -143,10 +153,10 @@ Python 装在别处时，设置环境变量 `MC_FUNASR_PYTHON` 指向完整路�
 npm test            # 单元测试（prompt 组装 / VAD / 持久化 / 文档解析 / 流式协议）
 npm run typecheck   # 双 tsconfig（主进程 + 渲染层）
 npm run dev         # vite HMR 开发模式
-node tools/rt-asr-smoke.mjs   # 流式转录协议冒烟（需设 MC_RT_URL / MC_RT_KEY）
+npm run smoke:asr:realtime    # 通用流式转录协议冒烟（需设 MC_RT_URL / MC_RT_KEY）
 ```
 
-架构一句话：Electron 主进程（窗口 / 隐身 / IPC / LLM 路由 / ASR 宿主）→ ASR 引擎全部跑在 **utilityProcess** 里（绝不进主进程——DirectML 推理在主进程会挂死）→ React 渲染层（左转录 + 右回答双栏）；所有状态存本地 JSON 文件，绝不用 DOM 存储。
+架构一句话：Electron 主进程负责窗口、IPC 与路由；ASR 和崩溃可恢复录音分别运行在独立 **utilityProcess** 中；React 渲染层负责左侧逐字稿与右侧回答。持久状态使用普通 JSON/归档文件，绝不用 DOM 存储。
 
 ## 隐私
 

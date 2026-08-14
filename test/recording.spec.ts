@@ -80,6 +80,18 @@ describe('Float32WavWriter', () => {
     expect(inspectFloat32Wav(path).dataBytes).toBe(repaired);
     expect(repaired).toBeGreaterThan(0);
   });
+
+  it('batches crash-safe header checkpoints at the two-second default interval', () => {
+    let now = 1000;
+    const path = join(dir, 'batched-checkpoint.wav');
+    const writer = new Float32WavWriter(path, 1000, { now: () => now });
+    writer.append(pcm(160), 1010);
+    expect(inspectFloat32Wav(path).dataBytes).toBe(0);
+    now = 3000;
+    writer.append(pcm(160), 1020);
+    expect(inspectFloat32Wav(path).dataBytes).toBeGreaterThan(0);
+    writer.close();
+  });
 });
 
 describe('RecordingArchiveManager', () => {

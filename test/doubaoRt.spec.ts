@@ -1,4 +1,5 @@
 import { gunzipSync, gzipSync } from 'zlib';
+import { createServer } from 'http';
 import { describe, expect, it } from 'vitest';
 import { WebSocketServer } from 'ws';
 import {
@@ -148,6 +149,40 @@ describe('Doubao SAUC binary protocol', () => {
     await closed;
     expect(apiKey).toBe('doubao-test-key');
     expect(resourceId).toBe('volc.seedasr.sauc.duration');
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  it('turns a rejected handshake into a redacted, actionable diagnostic with logid', async () => {
+    const server = createServer();
+    server.on('upgrade', (_request, socket) => {
+      socket.end([
+        'HTTP/1.1 403 Forbidden',
+        'Connection: close',
+        'Content-Length: 0',
+        'X-Tt-Logid: rejected-trace-id',
+        '',
+        '',
+      ].join('\r\n'));
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (typeof address === 'string' || !address) throw new Error('missing test server address');
+
+    const engine = await DoubaoRealtimeEngine.load({
+      baseUrl: `ws://127.0.0.1:${address.port}`,
+      model: 'volc.seedasr.sauc.duration',
+      apiKey: 'must-not-leak',
+    });
+    const diagnostic = new Promise<string>((resolve) => {
+      engine.openSession({
+        onPartial: () => undefined,
+        onSentence: () => undefined,
+        onError: resolve,
+      });
+    });
+
+    await expect(diagnostic).resolves.toMatch(/DOUBAO_SPEECH2_AUTH_OR_ENTITLEMENT.*rejected-trace-id/);
+    await expect(diagnostic).resolves.not.toContain('must-not-leak');
     await new Promise<void>((resolve) => server.close(() => resolve()));
   });
 });

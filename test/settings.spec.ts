@@ -123,10 +123,10 @@ describe('SettingsStore', () => {
     expect(s.data.llm.systemPrompt).toBe('自定义');
   });
 
-  it('defaults asr backend to local streaming Fun-ASR-Nano', () => {
+  it('defaults new profiles to the keyless Doubao Input Method backend', () => {
     const s = new SettingsStore(file, fakeCipher);
-    expect(s.data.asr.backend).toBe('local-realtime');
-    expect(s.getPublic().asr.backend).toBe('local-realtime');
+    expect(s.data.asr.backend).toBe('doubao-ime');
+    expect(s.getPublic().asr.backend).toBe('doubao-ime');
     expect(s.getPublic().asr.localRealtime.model).toBe('fun-asr-nano');
     expect(s.getPublic().asr.realtime.apiKeySet).toBe(false);
     expect(s.getPublic().asr.cloud.apiKeySet).toBe(false);

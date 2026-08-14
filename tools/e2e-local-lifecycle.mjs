@@ -1,7 +1,7 @@
 /** Verify Electron discovers, starts, connects to, and reaps the local sidecar. */
 import { spawn } from 'child_process';
 import { createRequire } from 'module';
-import { mkdtempSync, rmSync } from 'fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { connect, createServer } from 'net';
 import { tmpdir } from 'os';
 import { dirname, join, resolve } from 'path';
@@ -11,6 +11,13 @@ const require = createRequire(import.meta.url);
 const electron = require('electron');
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const userData = mkdtempSync(join(tmpdir(), 'meeting-copilot-e2e-'));
+// Fresh user profiles intentionally default to doubao-ime. This smoke targets
+// the local sidecar lifecycle, so pin its isolated profile to local-realtime.
+writeFileSync(
+  join(userData, 'settings.json'),
+  JSON.stringify({ asr: { backend: 'local-realtime', localRealtime: { model: 'fun-asr-nano' } } }),
+  'utf8',
+);
 
 const testPort = await new Promise((resolvePort, rejectPort) => {
   const server = createServer();

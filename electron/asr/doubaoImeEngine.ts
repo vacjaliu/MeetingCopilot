@@ -28,6 +28,7 @@ import type {
   TranscribeResult,
 } from './engine';
 import { f32ToPcm16 } from './aliyunRealtimeEngine';
+import { formatDoubaoConnectivityError } from './connectivityDiagnostics';
 
 const dynamicImport = new Function('s', 'return import(s)') as (specifier: string) => Promise<unknown>;
 const FINISH_TIMEOUT_MS = 10_000;
@@ -149,7 +150,11 @@ class DoubaoImeSession implements StreamingSession {
   private fail(message: string): void {
     if (this.errorSent) return;
     this.errorSent = true;
-    this.cb.onError(message);
+    this.cb.onError(formatDoubaoConnectivityError(
+      'doubao-ime',
+      message,
+      [this.credentialPath, dirname(this.credentialPath)],
+    ));
   }
 
   private emitFinal(response: ASRResponse): void {
@@ -220,14 +225,22 @@ export class DoubaoImeEngine implements StreamingAsrEngine, AsrEngine {
 
   static async load(config: DoubaoImeConfig): Promise<DoubaoImeEngine> {
     if (!config.credentialPath) throw new Error('豆包输入法 ASR 凭据路径未配置');
-    await hardenCredentialPath(config.credentialPath);
-    const sdk = await dynamicImport('@ziuchen/doubaoime-asr') as DoubaoImeSdk;
-    // Fail before reporting ready if anonymous registration/token retrieval is
-    // unavailable. New sessions then reuse the credential cache.
-    const probe = createClient(sdk, config.credentialPath);
-    await (probe.config as ASRConfigType).ensureCredentials();
-    await hardenCredentialPath(config.credentialPath);
-    return new DoubaoImeEngine(config, sdk);
+    try {
+      await hardenCredentialPath(config.credentialPath);
+      const sdk = await dynamicImport('@ziuchen/doubaoime-asr') as DoubaoImeSdk;
+      // Fail before reporting ready if anonymous registration/token retrieval is
+      // unavailable. New sessions then reuse the credential cache.
+      const probe = createClient(sdk, config.credentialPath);
+      await (probe.config as ASRConfigType).ensureCredentials();
+      await hardenCredentialPath(config.credentialPath);
+      return new DoubaoImeEngine(config, sdk);
+    } catch (error) {
+      throw new Error(formatDoubaoConnectivityError(
+        'doubao-ime',
+        error,
+        [config.credentialPath, dirname(config.credentialPath)],
+      ));
+    }
   }
 
   async warmup(): Promise<number> { return 0; }

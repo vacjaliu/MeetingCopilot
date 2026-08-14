@@ -57,7 +57,9 @@ export class Float32WavWriter {
     private readonly archiveStartedAt: number,
     options: WavWriterOptions = {},
   ) {
-    this.checkpointIntervalMs = options.checkpointIntervalMs ?? 1000;
+    // Recording runs in its own utility process. A two-second checkpoint batches
+    // many PCM frames per fsync while keeping crash recovery loss bounded.
+    this.checkpointIntervalMs = options.checkpointIntervalMs ?? 2000;
     this.now = options.now ?? Date.now;
     this.lastCheckpointAt = this.now();
     this.fd = openSync(filePath, 'w+');

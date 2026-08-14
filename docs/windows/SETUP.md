@@ -13,9 +13,9 @@ window from screen shares via content protection.
 | OS | Windows 10 / 11 |
 | Runtime | Node.js ≥ 20 and npm |
 | LLM | Any OpenAI-compatible API key — DeepSeek recommended |
-| Local streaming ASR *(default)* | Python 3.10 conda env with `funasr` + `torch`; NVIDIA GPU recommended |
+| Local streaming ASR *(optional)* | Python 3.10 conda env with `funasr` + `torch`; NVIDIA GPU recommended |
 | Local Whisper *(offline fallback)* | `whisper-large-v3-turbo` ONNX weights, DirectML-capable GPU |
-| Cloud ASR *(optional)* | Alibaba Cloud DashScope API key, or a MiMo key |
+| Cloud ASR | Default unofficial keyless Doubao Input Method protocol; official providers require their own API keys |
 
 ## Install & run
 
@@ -37,7 +37,7 @@ Nothing to configure. Pressing **▶ Start** captures whole-system loopback audi
 (the other party) through Electron's display-media handler; the independent
 **🎤** button transcribes your own microphone on a separate channel.
 
-## Local streaming FunASR (default ASR backend)
+## Local streaming FunASR
 
 ```bash
 conda create -n funasr python=3.10 -y
