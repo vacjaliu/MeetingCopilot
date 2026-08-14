@@ -10,8 +10,8 @@ import type {
   VoiceDelivery,
 } from '../../shared/protocol';
 import {
+  assistantAsrEventAction,
   decideAssistantTurn,
-  isSafeBargeInSource,
 } from '../../shared/assistantInteraction';
 import type { TranscriptSegment } from '../../shared/transcript';
 import { useSpeechController } from './useSpeechController';
@@ -83,9 +83,17 @@ export function useAssistantAutomation(options: {
   ]);
 
   const handleAsrEvent = useCallback((event: AsrEvent) => {
-    if (event.kind !== 'speech-start' || !isSafeBargeInSource(event.speaker, event.source)) return;
-    interactionEpochRef.current += 1;
-    if (speechRef.current.speakingTurnId) speechRef.current.stop();
+    const action = assistantAsrEventAction(event);
+    if (action.bargeIn) {
+      // VAD onset is intentionally immediate for barge-in, but can be caused
+      // by a short noise burst. Do not invalidate an answer until ASR confirms
+      // a real final segment.
+      if (speechRef.current.speakingTurnId) speechRef.current.stop();
+      return;
+    }
+    if (action.invalidatePendingAnswer) {
+      interactionEpochRef.current += 1;
+    }
   }, []);
 
   const handleLlmDone = useCallback((requestId: string, text: string) => {

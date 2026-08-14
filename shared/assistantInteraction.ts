@@ -1,6 +1,7 @@
 import type {
   AssistantMode,
   AssistantSettings,
+  AsrEvent,
   AudioInputConfig,
   AudioSourceRef,
   Speaker,
@@ -131,6 +132,20 @@ export function decideAssistantTurn(input: {
 export function isSafeBargeInSource(speaker: Speaker, source?: AudioSourceRef): boolean {
   if (source?.kind === 'system' || source?.kind === 'input') return false;
   return source?.kind === 'microphone' || source?.kind === 'application' || (!source && speaker === 'me');
+}
+
+export function assistantAsrEventAction(event: AsrEvent): {
+  bargeIn: boolean;
+  invalidatePendingAnswer: boolean;
+} {
+  if (event.kind !== 'speech-start' && event.kind !== 'segment') {
+    return { bargeIn: false, invalidatePendingAnswer: false };
+  }
+  const safe = isSafeBargeInSource(event.speaker, event.source);
+  return {
+    bargeIn: safe && event.kind === 'speech-start',
+    invalidatePendingAnswer: safe && event.kind === 'segment',
+  };
 }
 
 export function spokenText(markdown: string): string {

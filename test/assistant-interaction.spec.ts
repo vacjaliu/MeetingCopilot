@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  assistantAsrEventAction,
   assistantCaptureInputs,
   assistantDefaults,
   assistantRecordingEnabled,
@@ -87,6 +88,13 @@ describe('assistant interaction policy', () => {
     expect(isSafeBargeInSource('them', { kind: 'application' })).toBe(true);
     expect(isSafeBargeInSource('them', { kind: 'system' })).toBe(false);
     expect(isSafeBargeInSource('me', { kind: 'system' })).toBe(false);
+    expect(assistantAsrEventAction({
+      kind: 'speech-start', speaker: 'me', source: { kind: 'microphone' }, startedAt: 1,
+    })).toEqual({ bargeIn: true, invalidatePendingAnswer: false });
+    expect(assistantAsrEventAction({
+      kind: 'segment', id: 1, text: '真实的新问题', speaker: 'me', source: { kind: 'microphone' },
+      audioMs: 500, timings: { speechStartTs: 1, speechEndTs: 2, vadCloseTs: 3, inferStartTs: 4, inferEndTs: 5 },
+    })).toEqual({ bargeIn: false, invalidatePendingAnswer: true });
   });
 
   it('sanitizes names and markdown before speech', () => {
