@@ -134,17 +134,35 @@ export function isSafeBargeInSource(speaker: Speaker, source?: AudioSourceRef): 
   return source?.kind === 'microphone' || source?.kind === 'application' || (!source && speaker === 'me');
 }
 
-export function assistantAsrEventAction(event: AsrEvent): {
+export function assistantAsrEventAction(
+  event: AsrEvent,
+  state: { playbackActive?: boolean; recentEcho?: boolean } = {},
+): {
   bargeIn: boolean;
   invalidatePendingAnswer: boolean;
 } {
-  if (event.kind !== 'speech-start' && event.kind !== 'segment') {
+  if (event.kind === 'speech-start') {
+    // Isolated application audio cannot contain our OS TTS. Microphone onset
+    // can be loudspeaker echo, so defer it until partial text is available.
+    return {
+      bargeIn: event.source?.kind === 'application',
+      invalidatePendingAnswer: false,
+    };
+  }
+  if (event.kind === 'partial') {
+    const safe = isSafeBargeInSource(event.speaker, event.source);
+    return {
+      bargeIn: !!state.playbackActive && safe && event.text.trim().length >= 4 && !state.recentEcho,
+      invalidatePendingAnswer: false,
+    };
+  }
+  if (event.kind !== 'segment') {
     return { bargeIn: false, invalidatePendingAnswer: false };
   }
   const safe = isSafeBargeInSource(event.speaker, event.source);
   return {
-    bargeIn: safe && event.kind === 'speech-start',
-    invalidatePendingAnswer: safe && event.kind === 'segment',
+    bargeIn: !!state.playbackActive && safe && !state.recentEcho,
+    invalidatePendingAnswer: safe && !state.recentEcho,
   };
 }
 

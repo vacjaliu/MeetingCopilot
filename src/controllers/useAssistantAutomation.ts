@@ -83,13 +83,13 @@ export function useAssistantAutomation(options: {
   ]);
 
   const handleAsrEvent = useCallback((event: AsrEvent) => {
-    const action = assistantAsrEventAction(event);
+    const text = event.kind === 'partial' || event.kind === 'segment' ? event.text : '';
+    const action = assistantAsrEventAction(event, {
+      playbackActive: !!speechRef.current.speakingTurnId,
+      recentEcho: !!text && speechRef.current.isRecentEcho(text),
+    });
     if (action.bargeIn) {
-      // VAD onset is intentionally immediate for barge-in, but can be caused
-      // by a short noise burst. Do not invalidate an answer until ASR confirms
-      // a real final segment.
       if (speechRef.current.speakingTurnId) speechRef.current.stop();
-      return;
     }
     if (action.invalidatePendingAnswer) {
       interactionEpochRef.current += 1;
