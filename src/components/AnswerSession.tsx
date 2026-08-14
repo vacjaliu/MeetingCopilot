@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { AnswerLang, AudioSourceRef, Speaker, StoredSession } from '../../shared/protocol';
+import type { AnswerLang, AudioSourceRef, Speaker, StoredSession, VoiceDelivery } from '../../shared/protocol';
 import { conversationListLabel } from '../../shared/sessionPresentation';
 import { useT } from '../i18n';
 
@@ -15,6 +15,7 @@ export interface AnswerTurn {
   error?: string;
   speaker?: Speaker;
   source?: AudioSourceRef;
+  voiceDelivery?: VoiceDelivery;
 }
 
 /** Answers accumulate per conversation; screenshot Q&A stays permanently visible. */
@@ -33,6 +34,9 @@ export function AnswerSession({
   onCancel,
   onFreeAsk,
   onShotAsk,
+  speakingTurnId,
+  onSpeak,
+  onStopSpeaking,
 }: {
   sessions: StoredSession[];
   currentId: string;
@@ -48,6 +52,9 @@ export function AnswerSession({
   onCancel: (id: string) => void;
   onFreeAsk: (question: string) => void;
   onShotAsk: (question: string, imageDataUrl?: string) => void;
+  speakingTurnId: string | null;
+  onSpeak: (turn: AnswerTurn) => void;
+  onStopSpeaking: () => void;
 }) {
   const t = useT();
   const boxRef = useRef<HTMLDivElement>(null);
@@ -227,20 +234,31 @@ export function AnswerSession({
           <div className="pane-empty">{t.answer.empty}</div>
         ) : (
           turns.map((turn) => (
-            <div key={turn.id} className={`turn turn-${turn.kind}`}>
+            <div key={turn.id} className={`turn turn-${turn.kind}${turn.voiceDelivery === 'suggestion' ? ' turn-suggestion' : ''}`}>
               <div className="turn-head">
                 <span className="turn-tag">{t.answer.kindTag[turn.kind]}</span>
+                {turn.voiceDelivery === 'suggestion' && <span className="turn-tag turn-tag-suggestion">{t.answer.suggestion}</span>}
                 <span className="turn-label" title={turn.label}>{turn.label}</span>
                 {turn.status === 'streaming' ? (
                   <button className="btn btn-sm" onClick={() => onCancel(turn.id)}>{t.answer.stop}</button>
                 ) : (
-                  <button
-                    className="btn btn-sm"
-                    onClick={() => void navigator.clipboard.writeText(turn.text)}
-                    title={t.answer.copyTitle}
-                  >
-                    {t.answer.copy}
-                  </button>
+                  <>
+                    {!!turn.text && <button
+                      className={turn.voiceDelivery === 'suggestion' ? 'btn btn-sm btn-primary' : 'btn btn-sm'}
+                      onClick={() => speakingTurnId === turn.id ? onStopSpeaking() : onSpeak(turn)}
+                    >
+                      {speakingTurnId === turn.id
+                        ? t.answer.stopSpeaking
+                        : turn.voiceDelivery === 'suggestion' ? t.answer.approveSpeak : t.answer.speak}
+                    </button>}
+                    <button
+                      className="btn btn-sm"
+                      onClick={() => void navigator.clipboard.writeText(turn.text)}
+                      title={t.answer.copyTitle}
+                    >
+                      {t.answer.copy}
+                    </button>
+                  </>
                 )}
               </div>
               {turn.thinking && (

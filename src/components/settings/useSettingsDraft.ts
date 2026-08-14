@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type {
   AnswerProvider,
+  AssistantMode,
   AudioInputConfig,
   AsrLanguage,
   CaptureAppInfo,
@@ -52,6 +53,12 @@ export function useSettingsDraft(
   const [hookEnabled, setHookEnabled] = useState(settings.recording.codexHook?.enabled ?? false);
   const [hookPrompt, setHookPrompt] = useState(settings.recording.codexHook?.prompt ?? '');
   const [audioInputs, setAudioInputs] = useState<AudioInputConfig[]>(settings.audio.inputs);
+  const [assistantMode, setAssistantMode] = useState<AssistantMode>(settings.assistant.mode);
+  const [voiceReplyEnabled, setVoiceReplyEnabled] = useState(settings.assistant.voiceReplyEnabled);
+  const [assistantNames, setAssistantNames] = useState(settings.assistant.names.join('、'));
+  const [voiceSilenceMs, setVoiceSilenceMs] = useState(settings.assistant.voiceSilenceMs);
+  const [mentionSilenceMs, setMentionSilenceMs] = useState(settings.assistant.mentionSilenceMs);
+  const [voiceRate, setVoiceRate] = useState(settings.assistant.voiceRate);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
 
@@ -103,6 +110,14 @@ export function useSettingsDraft(
         },
         ui: { hotkeyToggle: hotkey.trim(), hotkeyShot: hotkeyShot.trim(), opacity, fontScale, theme, lang: uiLang, showHud, stealth },
         audio: { inputs: audioInputs },
+        assistant: {
+          mode: assistantMode,
+          voiceReplyEnabled,
+          names: assistantNames.split(/[、,，\n]/).map((name) => name.trim()).filter(Boolean),
+          voiceSilenceMs,
+          mentionSilenceMs,
+          voiceRate,
+        },
         recording: { enabled: recordingEnabled, directory: recordingDir.trim(), codexHook: { enabled: hookEnabled, prompt: hookPrompt.trim() } },
       });
       onSaved(next);
@@ -124,6 +139,9 @@ export function useSettingsDraft(
     opacity, setOpacity, showHud, setShowHud, stealth, setStealth, codexCwd, setCodexCwd,
     codexReuseThread, setCodexReuseThread, recordingEnabled, setRecordingEnabled, recordingDir, setRecordingDir,
     hookEnabled, setHookEnabled, hookPrompt, setHookPrompt, audioInputs, setAudioInputs,
+    assistantMode, setAssistantMode, voiceReplyEnabled, setVoiceReplyEnabled,
+    assistantNames, setAssistantNames, voiceSilenceMs, setVoiceSilenceMs,
+    mentionSilenceMs, setMentionSilenceMs, voiceRate, setVoiceRate,
     saving, saveError, save, patchAudioInput, addAudioInput,
   };
 }

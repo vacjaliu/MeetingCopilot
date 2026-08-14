@@ -102,6 +102,9 @@ export class AsrHost {
         case 'partial':
           this.emit({ kind: 'partial', speaker: msg.speaker, text: msg.text, source: msg.source });
           break;
+        case 'speech-start':
+          this.emit({ kind: 'speech-start', speaker: msg.speaker, source: msg.source, startedAt: msg.startedAt });
+          break;
         case 'speaker-sample':
           for (const listener of this.speakerSampleListeners) listener(msg);
           break;

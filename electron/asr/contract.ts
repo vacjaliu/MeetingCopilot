@@ -85,6 +85,13 @@ export interface WorkerPartial {
   source?: AudioSourceRef;
 }
 
+export interface WorkerSpeechStart {
+  type: 'speech-start';
+  speaker: 'them' | 'me';
+  source?: AudioSourceRef;
+  startedAt: number;
+}
+
 /** Finalized audio for asynchronous speaker attribution. Never sent to renderer. */
 export interface WorkerSpeakerSample {
   type: 'speaker-sample';
@@ -118,6 +125,7 @@ export type WorkerOutMessage =
   | WorkerReady
   | WorkerSegment
   | WorkerPartial
+  | WorkerSpeechStart
   | WorkerSpeakerSample
   | WorkerStatus
   | WorkerDrained

@@ -150,6 +150,7 @@ export function registerLlmIpc(deps: LlmIpcDependencies): void {
       memo: isTranslate ? undefined : payload.memo,
       background: isTranslate ? undefined : payload.background || (hasMaterial || !sceneAllowsInterviewMaterials(deps.settings.data.llm.scene) ? undefined : deps.knowledge.text),
       systemPrompt: isTranslate ? undefined : deps.settings.data.llm.systemPrompt,
+      assistantMode: deps.settings.data.assistant.mode,
     });
     if (!useCodex && !isTranslate && !visionMode && payload.mode !== 'free') deps.markPrefixActive(payload.resume || payload.background, payload.jd);
     if (useCodex) {

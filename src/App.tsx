@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AnswerLang,
+  AssistantMode,
   AsrEvent,
   AudioSourceRef,
   CaptureAppInfo,
@@ -15,7 +16,6 @@ import {
   percentile,
   reindexSegments,
 } from '../shared/transcript';
-import { shouldAutoAnswer } from '../shared/answerOrigin';
 import { selectInterviewMaterials } from '../shared/sceneContext';
 import { recordingPrimaryLabel } from '../shared/recordingPresentation';
 import { answerFontSize } from '../shared/typography';
@@ -30,11 +30,13 @@ import { TranscriptPanel } from './components/TranscriptPanel';
 import { SettingsPanel } from './components/SettingsPanel';
 import { StatusBar } from './components/StatusBar';
 import { AnswerSession } from './components/AnswerSession';
+import { AssistantModeSwitch } from './components/AssistantModeSwitch';
 import { I18nProvider, getDict, type Dict } from './i18n';
 import { nextUiId } from './controllers/appIds';
 import { useAnswerController } from './controllers/useAnswerController';
 import { useCaptureController } from './controllers/useCaptureController';
 import { useTranscriptController } from './controllers/useTranscriptController';
+import { useAssistantAutomation } from './controllers/useAssistantAutomation';
 import type { AsrUiState, HudStats } from './appViewModel';
 
 function newSession(name: string): StoredSession {
@@ -84,7 +86,7 @@ export function App() {
     () => sessions.find((s) => s.id === currentId) ?? null,
     [sessions, currentId],
   );
-  const segments = current?.segments ?? [];
+  const segments = current?.segments ?? [], lastSeg = segments.length ? segments[segments.length - 1] : null;
 
   const patchSession = useCallback((id: string, fn: (s: StoredSession) => StoredSession) => {
     setSessions((list) => list.map((s) => (s.id === id ? fn(s) : s)));
@@ -133,6 +135,16 @@ export function App() {
     cancelAnswerState,
   });
 
+  const assistant = useAssistantAutomation({
+    settings,
+    sessionsRef,
+    currentId,
+    lastSegment: lastSeg,
+    enabled: continuous,
+    askLlm,
+    answerLangRef,
+    onNotice: setTranscriptNotice,
+  });
   const {
     captureState,
     captureStarting,
@@ -184,6 +196,7 @@ export function App() {
     });
 
     const handleAsrEvent = (ev: AsrEvent) => {
+      assistant.handleAsrEvent(ev);
       if (ev.kind === 'ready') {
         setAsr((s) => ({ ...s, phase: 'ready', ep: ev.ep, gpuSuspect: ev.gpuSuspect, workerState: 'listening' }));
       } else if (ev.kind === 'status') {
@@ -283,6 +296,7 @@ export function App() {
       // fold finished ANSWER turns into the session memo (async, off-path);
       // translate/vision turns are not interview Q&A
       if (ev.kind === 'done') {
+        assistant.handleLlmDone(ev.requestId, ev.text);
         const s = sessionsRef.current.find((x) => x.turns.some((t) => t.id === ev.requestId));
         const t = s?.turns.find((x) => x.id === ev.requestId);
         if (s && t && (t.kind === 'segment' || t.kind === 'continuous' || t.kind === 'free')) {
@@ -290,6 +304,7 @@ export function App() {
         }
         requestSessionRef.current.delete(ev.requestId);
       } else if (ev.kind === 'error' || ev.kind === 'cancelled') {
+        assistant.discardRequest(ev.requestId);
         requestSessionRef.current.delete(ev.requestId);
       }
     });
@@ -355,19 +370,6 @@ export function App() {
     prewarm(false);
   }, [currentId, settings?.llm.scene, prewarm]);
 
-  // Continuous mode is source-neutral: any configured role can ask a question.
-  const lastSeg = segments.length ? segments[segments.length - 1] : null;
-  useEffect(() => {
-    if (!continuous || !lastSeg) return;
-    if (!shouldAutoAnswer(lastSeg.text, lastSeg.speaker)) return;
-    const timer = setTimeout(() => askLlm('continuous', lastSeg.text, {
-      speaker: lastSeg.speaker,
-      source: lastSeg.source,
-    }), 1100);
-    return () => clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [continuous, lastSeg?.id, lastSeg?.endTs]);
-
   const {
     translate: translateSegment,
     edit: editTranscriptSegment,
@@ -391,6 +393,11 @@ export function App() {
     prewarm(false); // lang is part of the stable prefix → mark dirty / reheat
   }, [settings, prewarm]);
 
+  const setAssistantMode = useCallback(async (mode: AssistantMode) => {
+    const updated = await window.mc.setSettings({ assistant: { mode } });
+    assistant.stopSpeaking();
+    setSettings(updated);
+  }, [assistant.stopSpeaking]);
   const refreshAudioApps = useCallback(() => {
     if (window.mc.platform !== 'darwin') return;
     void window.mc
@@ -480,6 +487,7 @@ export function App() {
     <div className="app">
       <header className="titlebar">
         <span className="brand">MeetingCopilot</span>
+        {settings && <AssistantModeSwitch mode={settings.assistant.mode} onChange={(mode) => void setAssistantMode(mode)} />}
         <div className="titlebar-actions">
           <button
             className="btn btn-record"
@@ -571,6 +579,9 @@ export function App() {
           onCancel={cancelTurn}
           onFreeAsk={(q) => askLlm('free', q)}
           onShotAsk={askShot}
+          speakingTurnId={assistant.speakingTurnId}
+          onSpeak={assistant.speakTurn}
+          onStopSpeaking={assistant.stopSpeaking}
         />
       </div>
 

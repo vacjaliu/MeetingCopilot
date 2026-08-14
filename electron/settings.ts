@@ -20,6 +20,10 @@ import {
   DEFAULT_RECORDING_HOOK_PROMPT,
   LEGACY_RECORDING_HOOK_PROMPT,
 } from '../shared/recordingHook';
+import {
+  assistantDefaults,
+  sanitizeAssistantNames,
+} from '../shared/assistantInteraction';
 
 export interface SecretCipher {
   available(): boolean;
@@ -158,6 +162,7 @@ export function defaultSettings(platform: string = process.platform): SettingsFi
     audio: {
       inputs: defaultAudioInputs(platform),
     },
+    assistant: assistantDefaults(),
     recording: {
       enabled: true,
       directory: '',
@@ -207,6 +212,7 @@ export class SettingsStore {
         },
         ui: { ...defaults.ui, ...raw.ui },
         audio: { ...defaults.audio, ...raw.audio, inputs: migrateAudioInputs(raw, defaults.audio.inputs ?? []) },
+        assistant: sanitizeAssistantSettings({ ...defaults.assistant, ...raw.assistant }),
         recording: {
           ...defaults.recording,
           ...raw.recording,
@@ -279,6 +285,9 @@ export class SettingsStore {
       Object.assign(this.data.audio, stripUndefined(legacy));
       if (inputs) this.data.audio.inputs = sanitizeAudioInputs(inputs);
     }
+    if (patch.assistant) {
+      this.data.assistant = sanitizeAssistantSettings({ ...this.data.assistant, ...patch.assistant });
+    }
     if (patch.recording) {
       const { codexHook, ...rest } = patch.recording;
       Object.assign(this.data.recording, stripUndefined(rest));
@@ -336,6 +345,7 @@ export class SettingsStore {
       knowledge: { chars: 0 },
       ui: { ...d.ui, lang: d.ui.lang ?? this.fallbackUiLang, showHud: d.ui.showHud ?? true },
       audio: { inputs: sanitizeAudioInputs(d.audio.inputs ?? defaultAudioInputs()) },
+      assistant: sanitizeAssistantSettings(d.assistant),
       recording: {
         ...d.recording,
         codexHook: { enabled: false, prompt: DEFAULT_RECORDING_HOOK_PROMPT, ...d.recording.codexHook },
@@ -381,6 +391,26 @@ export class SettingsStore {
       return undefined;
     }
   }
+}
+
+function clampNumber(value: number, min: number, max: number, fallback: number): number {
+  return Number.isFinite(value) ? Math.max(min, Math.min(max, value)) : fallback;
+}
+
+export function sanitizeAssistantSettings(
+  input: Partial<SettingsFile['assistant']> | undefined,
+): SettingsFile['assistant'] {
+  const defaults = assistantDefaults();
+  return {
+    mode: input?.mode === 'voice' ? 'voice' : 'meeting',
+    voiceReplyEnabled: input?.voiceReplyEnabled ?? defaults.voiceReplyEnabled,
+    names: sanitizeAssistantNames(input?.names),
+    voiceSilenceMs: Math.round(clampNumber(input?.voiceSilenceMs ?? defaults.voiceSilenceMs, 500, 3_000, defaults.voiceSilenceMs)),
+    mentionSilenceMs: Math.round(clampNumber(input?.mentionSilenceMs ?? defaults.mentionSilenceMs, 400, 3_000, defaults.mentionSilenceMs)),
+    voiceRate: clampNumber(input?.voiceRate ?? defaults.voiceRate, 0.5, 2, defaults.voiceRate),
+    voicePitch: clampNumber(input?.voicePitch ?? defaults.voicePitch, 0.5, 2, defaults.voicePitch),
+    voiceVolume: clampNumber(input?.voiceVolume ?? defaults.voiceVolume, 0, 1, defaults.voiceVolume),
+  };
 }
 
 function stripUndefined<T extends object>(obj: T): Partial<T> {

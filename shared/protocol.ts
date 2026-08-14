@@ -79,8 +79,26 @@ export type UiLang = 'zh' | 'en';
 /** model provider: existing OpenAI-compatible API vs the user's local Codex login */
 export type AnswerProvider = 'api' | 'codex';
 export type SceneMode = 'interview' | 'meeting' | 'custom';
+/** Voice-turn policy. The session mode is explicit; it is never inferred from audio alone. */
+export type AssistantMode = 'voice' | 'meeting';
+export type VoiceDelivery = 'auto' | 'suggestion' | 'silent';
 /** per-session material slots: resume vs job description */
 export type KbSlot = 'resume' | 'jd';
+
+export interface AssistantSettings {
+  mode: AssistantMode;
+  /** speak auto-approved turns with the operating system voice */
+  voiceReplyEnabled: boolean;
+  /** names that count as an explicit address in meeting mode */
+  names: string[];
+  /** wait after a one-to-one utterance before answering */
+  voiceSilenceMs: number;
+  /** shorter floor guard after an explicit meeting address */
+  mentionSilenceMs: number;
+  voiceRate: number;
+  voicePitch: number;
+  voiceVolume: number;
+}
 
 export interface RecordingSettings {
   /** begin a local archive automatically whenever listening starts */
@@ -235,6 +253,7 @@ export interface SettingsFile {
     /** chosen mic device id ('' / undefined = system default) */
     micDeviceId?: string;
   };
+  assistant: AssistantSettings;
   recording: RecordingSettings;
 }
 
@@ -275,6 +294,7 @@ export interface PublicSettings {
   audio: {
     inputs: AudioInputConfig[];
   };
+  assistant: AssistantSettings;
   recording: RecordingSettings & { defaultDirectory: string };
 }
 
@@ -317,6 +337,7 @@ export interface SettingsPatch {
     micEnabled?: boolean;
     micDeviceId?: string;
   };
+  assistant?: Partial<AssistantSettings>;
   recording?: Partial<RecordingSettings>;
 }
 
@@ -379,6 +400,14 @@ export interface AsrErrorEvent {
   fatal: boolean;
 }
 
+/** Immediate VAD onset, used for human barge-in before ASR finalization. */
+export interface AsrSpeechStartEvent {
+  kind: 'speech-start';
+  speaker: Speaker;
+  source?: AudioSourceRef;
+  startedAt: number;
+}
+
 /** live streaming partial (transient; replaced by the final segment) */
 export interface AsrPartialEvent {
   kind: 'partial';
@@ -412,6 +441,7 @@ export type AsrEvent =
   | AsrSpeakerAttributionEvent
   | AsrReadyEvent
   | AsrStatusEvent
+  | AsrSpeechStartEvent
   | AsrErrorEvent;
 
 // ---------- Sessions (multi-conversation, persisted) ----------
@@ -427,6 +457,8 @@ export interface StoredTurn {
   error?: string;
   speaker?: Speaker;
   source?: AudioSourceRef;
+  /** whether this answer may speak automatically or needs human approval */
+  voiceDelivery?: VoiceDelivery;
 }
 
 export interface StoredSession {

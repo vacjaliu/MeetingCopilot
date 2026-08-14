@@ -1,5 +1,5 @@
 import { useCallback, useRef } from 'react';
-import type { AnswerLang, AudioSourceRef, LlmAskPayload, Speaker, StoredSession } from '../../shared/protocol';
+import type { AnswerLang, AudioSourceRef, LlmAskPayload, Speaker, StoredSession, VoiceDelivery } from '../../shared/protocol';
 import { answerTurnLabel } from '../../shared/answerOrigin';
 import { deriveConversationTitle } from '../../shared/sessionPresentation';
 import type { AnswerTurn } from '../components/AnswerSession';
@@ -68,9 +68,10 @@ export function useAnswerController(options: AnswerControllerOptions) {
     mode: 'segment' | 'continuous' | 'free' | 'translate',
     text?: string,
     origin?: { speaker?: Speaker; source?: AudioSourceRef },
+    voiceDelivery: VoiceDelivery = 'silent',
   ) => {
     const sessionId = options.currentIdRef.current;
-    if (!sessionId) return;
+    if (!sessionId) return undefined;
     const requestId = nextUiId('req');
     const session = options.sessionsRef.current.find((item) => item.id === sessionId);
     const segments = session?.segments ?? [];
@@ -95,6 +96,7 @@ export function useAnswerController(options: AnswerControllerOptions) {
       status: 'streaming',
       speaker: resolvedOrigin?.speaker,
       source: resolvedOrigin?.source,
+      voiceDelivery,
     });
     requestSessionRef.current.set(requestId, sessionId);
     if (mode !== 'translate') maybeTitle(sessionId, text);
@@ -114,6 +116,7 @@ export function useAnswerController(options: AnswerControllerOptions) {
       ...(mode === 'translate' ? {} : options.currentMaterial()),
     };
     window.mc.llmAsk(payload);
+    return requestId;
   }, [appendTurn, buildHistory, maybeTitle, options.currentMaterial]);
 
   const askShot = useCallback((question: string, imageDataUrl?: string) => {

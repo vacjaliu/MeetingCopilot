@@ -79,7 +79,18 @@ describe('buildAnswerMessages', () => {
 
   it('continuous mode without a resolved question falls back to the latest speech', () => {
     const msgs = buildAnswerMessages({ mode: 'continuous', recentTranscript: ['刚才那句'] });
-    expect(msgs[1].content).toContain('面试官最新的话');
+    expect(msgs[1].content).toContain('会议回应建议');
+  });
+
+  it('voice assistant mode answers as the assistant instead of a teleprompter', () => {
+    const msgs = buildAnswerMessages({
+      mode: 'continuous',
+      recentTranscript: ['帮我总结一下'],
+      question: '帮我总结一下',
+      assistantMode: 'voice',
+    });
+    expect(msgs.at(-1)?.content).toContain('作为语音助手直接回答');
+    expect(msgs.at(-1)?.content).not.toContain('可以照着念');
   });
 
   it('continuous mode with the resolved question quotes it (v1 label bug fix)', () => {

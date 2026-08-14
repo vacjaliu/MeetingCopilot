@@ -1,0 +1,77 @@
+import { describe, expect, it } from 'vitest';
+import {
+  decideAssistantTurn,
+  isAssistantAddressed,
+  isSafeBargeInSource,
+  isLikelySpeechEcho,
+  sanitizeAssistantNames,
+  spokenText,
+} from '../shared/assistantInteraction';
+
+const base = {
+  names: ['小会', '助手', 'MeetingCopilot'],
+  voiceSilenceMs: 900,
+  mentionSilenceMs: 700,
+};
+
+describe('assistant interaction policy', () => {
+  it('requires an explicit vocative instead of a mid-sentence mention', () => {
+    expect(isAssistantAddressed('小会，你总结一下', base.names)).toBe(true);
+    expect(isAssistantAddressed('你怎么看，助手？', base.names)).toBe(true);
+    expect(isAssistantAddressed('请问 MeetingCopilot：刚才的结论是什么？', base.names)).toBe(true);
+    expect(isAssistantAddressed('这个助手的总结不太准确', base.names)).toBe(false);
+    expect(isAssistantAddressed('我们要不要问问助手', base.names)).toBe(false);
+  });
+
+  it('answers only microphone speech automatically in voice mode', () => {
+    expect(decideAssistantTurn({
+      ...base,
+      mode: 'voice',
+      text: '帮我安排今天的工作',
+      speaker: 'me',
+      source: { kind: 'microphone' },
+    })).toMatchObject({ action: 'answer', delivery: 'auto', waitMs: 900, reason: 'voice-user' });
+    expect(decideAssistantTurn({
+      ...base,
+      mode: 'voice',
+      text: '会议里的其他人正在说话',
+      speaker: 'them',
+      source: { kind: 'application' },
+    })).toMatchObject({ action: 'ignore', reason: 'not-directed' });
+  });
+
+  it('speaks explicit meeting addresses and keeps general questions as cards', () => {
+    expect(decideAssistantTurn({
+      ...base,
+      mode: 'meeting',
+      text: '助手，你怎么看？',
+      speaker: 'them',
+    })).toMatchObject({ action: 'answer', delivery: 'auto', waitMs: 700 });
+    expect(decideAssistantTurn({
+      ...base,
+      mode: 'meeting',
+      text: '大家觉得哪个方案更合适？',
+      speaker: 'them',
+    })).toMatchObject({ action: 'answer', delivery: 'suggestion', reason: 'meeting-suggestion' });
+    expect(decideAssistantTurn({
+      ...base,
+      mode: 'meeting',
+      text: '我们先继续讨论第一个方案',
+      speaker: 'them',
+    })).toMatchObject({ action: 'ignore' });
+  });
+
+  it('allows safe barge-in sources without treating all-system TTS as human speech', () => {
+    expect(isSafeBargeInSource('me', { kind: 'microphone' })).toBe(true);
+    expect(isSafeBargeInSource('them', { kind: 'application' })).toBe(true);
+    expect(isSafeBargeInSource('them', { kind: 'system' })).toBe(false);
+  });
+
+  it('sanitizes names and markdown before speech', () => {
+    expect(sanitizeAssistantNames([' 小会 ', '小会', '', 'AI'])).toEqual(['小会', 'AI']);
+    expect(spokenText('## 结论\n- **使用** [方案 A](https://example.com)\n```ts\nconst x = 1\n```'))
+      .toBe('结论 使用 方案 A 代码内容已显示在屏幕上。');
+    expect(isLikelySpeechEcho('我们建议先验证第一个方案', '结论：我们建议先验证第一个方案，再处理迁移。')).toBe(true);
+    expect(isLikelySpeechEcho('张三你怎么看这个风险', '结论：我们建议先验证第一个方案，再处理迁移。')).toBe(false);
+  });
+});

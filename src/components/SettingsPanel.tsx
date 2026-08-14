@@ -4,9 +4,10 @@ import { useT } from '../i18n';
 import { AudioSettings, RecordingSettings } from './settings/DeviceSettings';
 import { AnswerSettings, AsrSettings, VisionSettings } from './settings/ProviderSettings';
 import { AppearanceSettings, HotkeySettings } from './settings/UiSettings';
+import { AssistantSettings } from './settings/AssistantSettings';
 import { useSettingsDraft } from './settings/useSettingsDraft';
 
-type SettingsTab = 'answer' | 'vision' | 'asr' | 'audio' | 'recording' | 'appearance' | 'hotkeys';
+type SettingsTab = 'assistant' | 'answer' | 'vision' | 'asr' | 'audio' | 'recording' | 'appearance' | 'hotkeys';
 
 export interface SettingsPanelProps {
   settings: PublicSettings;
@@ -28,9 +29,10 @@ export interface SettingsPanelProps {
 /** Thin settings shell; each tab is independently replaceable and testable. */
 export function SettingsPanel(props: SettingsPanelProps) {
   const t = useT();
-  const [activeTab, setActiveTab] = useState<SettingsTab>('answer');
+  const [activeTab, setActiveTab] = useState<SettingsTab>('assistant');
   const draft = useSettingsDraft(props.settings, props.audioApps, props.onSaved);
   const tabs: { id: SettingsTab; label: string }[] = [
+    { id: 'assistant', label: t.settings.tabAssistant },
     { id: 'answer', label: t.settings.tabAnswer },
     { id: 'vision', label: t.settings.tabVision },
     { id: 'asr', label: t.settings.tabAsr },
@@ -54,6 +56,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
     </nav>
     <div className="settings-main">
       <div className="settings-scroll">
+        {activeTab === 'assistant' && <AssistantSettings draft={draft} />}
         {activeTab === 'answer' && <AnswerSettings settings={props.settings} draft={draft} resumeName={props.resumeName} resumeChars={props.resumeChars} jdName={props.jdName} jdChars={props.jdChars} notice={props.notice} onPickKb={props.onPickKb} onClearKb={props.onClearKb} />}
         {activeTab === 'vision' && <VisionSettings settings={props.settings} draft={draft} />}
         {activeTab === 'asr' && <AsrSettings settings={props.settings} draft={draft} />}

@@ -13,6 +13,7 @@
 import type { ChatMessage } from './adapter';
 import { classifyQuestion, isLikelyQuestion, type QuestionKind } from '../../shared/textHeuristics';
 import { INTERVIEW_SYSTEM_PROMPT } from '../../shared/promptPresets';
+import type { AssistantMode } from '../../shared/protocol';
 
 export { isLikelyQuestion, classifyQuestion };
 
@@ -202,6 +203,8 @@ export interface AnswerPromptInput {
   memo?: string;
   /** user-owned scene instruction shared by all Q&A modes */
   systemPrompt?: string;
+  /** who owns the spoken response; independent from the content scene preset */
+  assistantMode?: AssistantMode;
 }
 
 /** Keep the most recent lines within the char budget (oldest dropped first). */
@@ -309,9 +312,13 @@ export function buildAnswerMessages(input: AnswerPromptInput): ChatMessage[] {
     : '【最近的对话转录】（暂无）';
   const q = (input.question ?? '').trim();
   const hint = q ? questionHint(classifyQuestion(q)) : '';
-  const ask = q
-    ? `面试官刚才说：\n“${q}”\n${hint ? hint + '\n' : ''}请直接给出我可以照着念的回答。`
-    : '基于上面最近的转录，面试官最新的话需要我回应。请直接给出我可以照着念的回答。';
+  const ask = input.assistantMode === 'voice'
+    ? q
+      ? `用户刚才对你说：\n“${q}”\n请作为语音助手直接回答，不要使用提词器口吻，也不要说“你可以这样回答”。`
+      : '基于最近的转录，作为语音助手直接回应用户。'
+    : q
+      ? `会议中的发言人刚才说：\n“${q}”\n${hint ? hint + '\n' : ''}请形成一段简洁、可以直接说出口的回应建议。`
+      : '基于上面最近的转录，形成一段简洁、可以直接说出口的会议回应建议。';
 
   msgs.push({ role: 'user', content: `${contextBlock}\n\n${ask}` });
   return msgs;

@@ -40,6 +40,13 @@ describe('SettingsStore', () => {
       directory: '',
       codexHook: { enabled: false, prompt: DEFAULT_RECORDING_HOOK_PROMPT },
     });
+    expect(s.data.assistant).toMatchObject({
+      mode: 'meeting',
+      voiceReplyEnabled: true,
+      names: ['小会', '助手', 'MeetingCopilot'],
+      voiceSilenceMs: 900,
+      mentionSilenceMs: 700,
+    });
     expect(s.getPublic().audio.inputs).toMatchObject([
       { label: '对方', role: 'them', enabled: true },
       { label: '我', role: 'me', enabled: true },
@@ -61,6 +68,27 @@ describe('SettingsStore', () => {
     expect(s2.data.ui.hotkeyToggle).toBe('Alt+X');
     // untouched sections keep defaults
     expect(s2.data.llm.baseUrl).toBe('https://api.deepseek.com/v1');
+  });
+
+  it('persists and bounds assistant turn-taking settings', () => {
+    const s = new SettingsStore(file, fakeCipher);
+    s.applyPatch({
+      assistant: {
+        mode: 'voice',
+        names: [' 小会 ', '小会', 'AI'],
+        voiceSilenceMs: 99,
+        mentionSilenceMs: 9_999,
+        voiceRate: 4,
+      },
+    });
+    const saved = new SettingsStore(file, fakeCipher).getPublic().assistant;
+    expect(saved).toMatchObject({
+      mode: 'voice',
+      names: ['小会', 'AI'],
+      voiceSilenceMs: 500,
+      mentionSilenceMs: 3_000,
+      voiceRate: 2,
+    });
   });
 
   it('encrypts the api key at rest and never leaks it via getPublic', () => {

@@ -168,6 +168,7 @@ function handleVadEvents(
   const source = state.source;
   for (const ev of events) {
     if (ev.type === 'speech-start') {
+      post({ type: 'speech-start', speaker: channel, source, startedAt: ev.ts });
       post({ type: 'status', state: 'speech', queuedSegments: queue.length });
     } else if (ev.type === 'partial') {
       void doPartial(ev.pcm, state);
@@ -356,6 +357,7 @@ function handleStreamingPcm(
   for (const ev of events) {
     if (ev.type === 'speech-start') {
       state.lastSpeechAt = Date.now();
+      post({ type: 'speech-start', speaker: state.speaker, source: state.source, startedAt: ev.ts });
       post({ type: 'status', state: 'speech', queuedSegments: 0 });
       ensureStream(state);
     } else if (ev.type === 'segment') {
