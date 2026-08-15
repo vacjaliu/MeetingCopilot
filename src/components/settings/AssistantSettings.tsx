@@ -24,6 +24,10 @@ export function AssistantSettings({ draft, captureActive }: { draft: SettingsDra
         >{mode === 'voice' ? t.settings.modeVoice : t.settings.modeMeeting}</button>)}
       </div>
     </div>
+    <label className="settings-check">
+      <input type="checkbox" checked={draft.continuousAnswerEnabled} onChange={(event) => draft.setContinuousAnswerEnabled(event.target.checked)} />
+      <span>{t.settings.continuousAnswerEnabled}</span>
+    </label>
     <div className="settings-row">
       <label>{t.settings.voiceMicrophone}</label>
       <select

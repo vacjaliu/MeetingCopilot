@@ -199,6 +199,7 @@ export function isLikelySpeechEcho(candidate: string, spoken: string): boolean {
 export function assistantDefaults(): AssistantSettings {
   return {
     mode: 'meeting',
+    continuousAnswerEnabled: false,
     voiceMicrophoneInputId: 'microphone-default',
     voiceRecordingEnabled: false,
     meetingRecordingEnabled: true,

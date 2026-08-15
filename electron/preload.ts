@@ -9,6 +9,7 @@ import {
   type LlmAskPayload,
   type LlmEvent,
   type PublicSettings,
+  type PcmDestinations,
   type RecordingEvent,
   type RecordingHookRequest,
   type RecordingHookResult,
@@ -17,6 +18,7 @@ import {
   type SettingsPatch,
   type SpeakerProfileSaveRequest,
   type SpeakerProfileSummary,
+  type SystemSpeechRequest,
   type TranscriptAuditRequest,
   type TranscriptAuditResult,
   type VisionAskPayload,
@@ -37,7 +39,7 @@ export interface McApi {
   loadSessions(): Promise<SessionsFile>;
   saveSessions(data: SessionsFile): void;
   setStealth(on: boolean): Promise<boolean>;
-  sendPcm(buf: ArrayBuffer, captureTs: number, channel: 'them' | 'me', source?: AudioSourceRef): void;
+  sendPcm(buf: ArrayBuffer, captureTs: number, channel: 'them' | 'me', source?: AudioSourceRef, destinations?: PcmDestinations): void;
   captureStarted(): void;
   captureStopped(): Promise<boolean>;
   startRecording(input: { sessionId: string; sessionName: string; mode: AssistantMode }): Promise<RecordingInfo | null>;
@@ -53,6 +55,7 @@ export interface McApi {
   listAudioApps(): Promise<CaptureAppInfo[]>;
   startAppAudio(app: Pick<CaptureAppInfo, 'bundleId' | 'name'> & { inputId: string; label: string; role: 'them' | 'me' }): Promise<AudioSourceRef>;
   stopAppAudio(inputId?: string): Promise<void>;
+  synthesizeSpeech(input: SystemSpeechRequest): Promise<ArrayBuffer>;
   translate(text: string): Promise<string>;
   onAsrEvent(cb: (ev: AsrEvent) => void): () => void;
   /** pull the last ready/status events (call AFTER onAsrEvent subscription) */
@@ -93,7 +96,7 @@ const api: McApi = {
   loadSessions: () => ipcRenderer.invoke(IPC.sessionsLoad),
   saveSessions: (data) => ipcRenderer.send(IPC.sessionsSave, data),
   setStealth: (on) => ipcRenderer.invoke(IPC.stealthSet, on),
-  sendPcm: (buf, captureTs, channel, source) => ipcRenderer.send(IPC.capturePcm, buf, captureTs, channel, source),
+  sendPcm: (buf, captureTs, channel, source, destinations) => ipcRenderer.send(IPC.capturePcm, buf, captureTs, channel, source, destinations),
   captureStarted: () => ipcRenderer.send(IPC.captureStarted),
   captureStopped: () => ipcRenderer.invoke(IPC.captureStopped),
   startRecording: (input) => ipcRenderer.invoke(IPC.recordingStart, input),
@@ -113,6 +116,7 @@ const api: McApi = {
   listAudioApps: () => ipcRenderer.invoke(IPC.audioAppsList),
   startAppAudio: (app) => ipcRenderer.invoke(IPC.appAudioStart, app),
   stopAppAudio: (inputId) => ipcRenderer.invoke(IPC.appAudioStop, inputId),
+  synthesizeSpeech: (input) => ipcRenderer.invoke(IPC.systemSpeechSynthesize, input),
   translate: (text) => ipcRenderer.invoke(IPC.translateText, text),
   onAsrEvent: (cb) => {
     const listener = (_e: Electron.IpcRendererEvent, ev: AsrEvent) => cb(ev);

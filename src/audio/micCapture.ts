@@ -29,6 +29,8 @@ export class MicCapture {
         echoCancellation: processing,
         noiseSuppression: processing,
         autoGainControl: processing,
+        channelCount: 1,
+        sampleRate: { ideal: 48_000 },
       },
     });
     let stream: MediaStream;

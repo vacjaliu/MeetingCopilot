@@ -46,6 +46,7 @@ describe('SettingsStore', () => {
     });
     expect(s.data.assistant).toMatchObject({
       mode: 'meeting',
+      continuousAnswerEnabled: false,
       voiceMicrophoneInputId: 'microphone-default',
       voiceRecordingEnabled: false,
       meetingRecordingEnabled: true,
@@ -108,6 +109,7 @@ describe('SettingsStore', () => {
     s.applyPatch({
       assistant: {
         mode: 'voice',
+        continuousAnswerEnabled: true,
         voiceMicrophoneInputId: ' headset-mic ',
         voiceRecordingEnabled: true,
         meetingRecordingEnabled: false,
@@ -120,6 +122,7 @@ describe('SettingsStore', () => {
     const saved = new SettingsStore(file, fakeCipher).getPublic().assistant;
     expect(saved).toMatchObject({
       mode: 'voice',
+      continuousAnswerEnabled: true,
       voiceMicrophoneInputId: 'headset-mic',
       voiceRecordingEnabled: true,
       meetingRecordingEnabled: false,

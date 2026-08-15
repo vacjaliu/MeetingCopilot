@@ -457,6 +457,7 @@ export function sanitizeAssistantSettings(
   const voiceMicrophoneInputId = (input?.voiceMicrophoneInputId ?? defaults.voiceMicrophoneInputId)?.trim().slice(0, 120);
   return {
     mode: input?.mode === 'voice' ? 'voice' : 'meeting',
+    continuousAnswerEnabled: input?.continuousAnswerEnabled ?? defaults.continuousAnswerEnabled,
     ...(voiceMicrophoneInputId ? { voiceMicrophoneInputId } : {}),
     voiceRecordingEnabled: input?.voiceRecordingEnabled ?? defaults.voiceRecordingEnabled,
     meetingRecordingEnabled: input?.meetingRecordingEnabled ?? defaults.meetingRecordingEnabled,

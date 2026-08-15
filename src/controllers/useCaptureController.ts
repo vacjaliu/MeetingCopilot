@@ -54,7 +54,7 @@ export function useCaptureController(options: CaptureControllerOptions) {
     await Promise.all([...captures.map((capture) => capture.stop()), window.mc.stopAppAudio()]);
   }, []);
 
-  const startInputs = useCallback(async (inputs: AudioInputConfig[]): Promise<number> => {
+  const startInputs = useCallback(async (inputs: AudioInputConfig[], archiveEnabled: boolean): Promise<number> => {
     let started = 0;
     for (const input of inputs.filter((item) => item.enabled)) {
       try {
@@ -67,11 +67,45 @@ export function useCaptureController(options: CaptureControllerOptions) {
             window.mc.sendPcm(buffer, timestamp, input.role, { ...actual, inputId: input.id, label: input.label });
           });
           inputCapturesRef.current.set(input.id, capture);
+        } else if (input.kind === 'microphone') {
+          // Keep archival truth raw and independent from answer playback. ASR
+          // gets a separate WebRTC-processed stream with AEC/NS/AGC enabled.
+          let rawCapture: MicCapture | null = null;
+          if (archiveEnabled) {
+            try {
+              rawCapture = new MicCapture();
+              await rawCapture.start(input.deviceId, (buffer, timestamp, actual) => {
+                window.mc.sendPcm(buffer, timestamp, input.role, { ...actual, kind: 'microphone', inputId: input.id, label: input.label }, { asr: false, recording: true });
+              }, { audioProcessing: false, sourceKind: 'microphone' });
+            } catch (error) {
+              rawCapture = null;
+              const message = `${input.label}原始录音：${captureErrorDetail(error)}；录音将使用回声消除后的麦克风音频`;
+              window.mc.warnRecording(message, input.id);
+              setRecordingNotice(message);
+            }
+          }
+          const capture = new MicCapture();
+          try {
+            await capture.start(input.deviceId, (buffer, timestamp, actual) => {
+              window.mc.sendPcm(
+                buffer,
+                timestamp,
+                input.role,
+                { ...actual, kind: 'microphone', inputId: input.id, label: input.label },
+                { asr: true, recording: !rawCapture },
+              );
+            }, { audioProcessing: true, sourceKind: 'microphone' });
+          } catch (error) {
+            await rawCapture?.stop();
+            throw error;
+          }
+          if (rawCapture) inputCapturesRef.current.set(`${input.id}:raw`, rawCapture);
+          inputCapturesRef.current.set(input.id, capture);
         } else {
           const capture = new MicCapture();
           await capture.start(input.deviceId, (buffer, timestamp, actual) => {
             window.mc.sendPcm(buffer, timestamp, input.role, { ...actual, kind: input.kind, inputId: input.id, label: input.label });
-          }, { audioProcessing: input.kind === 'microphone', sourceKind: input.kind });
+          }, { audioProcessing: false, sourceKind: input.kind });
           inputCapturesRef.current.set(input.id, capture);
         }
         started += 1;
@@ -116,7 +150,7 @@ export function useCaptureController(options: CaptureControllerOptions) {
         setRecordingInfo(null);
         activeRecordingRef.current = null;
       }
-      const started = await startInputs(inputs);
+      const started = await startInputs(inputs, archiveEnabled);
       if (started === 0) throw new Error('所有音频输入均启动失败');
       transition({ type: 'inputs-started' });
       if (previous === 'paused' && archiveStarted) {

@@ -45,7 +45,7 @@ export function useAssistantAutomation(options: {
   useEffect(() => {
     const segment = options.lastSegment;
     const assistant = options.settings?.assistant;
-    if (!options.enabled || !segment || !assistant) return;
+    if (!options.enabled || !segment || !assistant?.continuousAnswerEnabled) return;
     // Text matching protects every source. Timing overlap additionally guards
     // full-system and ordinary/virtual inputs that can contain our own TTS;
     // isolated application capture remains eligible for genuine barge-in.

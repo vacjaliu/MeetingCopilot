@@ -62,7 +62,6 @@ export function App() {
   const [currentId, setCurrentId] = useState<string>('');
   const [kbNotice, setKbNotice] = useState<string | null>(null);
   const [persistFlushToken, setPersistFlushToken] = useState(0);
-
   const settingsRef = useRef<PublicSettings | null>(null);
   const e2eSamples = useRef<number[]>([]);
   const sessionsRef = useRef<StoredSession[]>([]);
@@ -70,27 +69,22 @@ export function App() {
   const answerLangRef = useRef<AnswerLang>('chinese');
   const loaded = useRef(false);
   const forcePersistUntilRef = useRef(0);
-
   // UI language: settings-driven; ref mirror so stable callbacks stay fresh
   const t = getDict(settings?.ui.lang);
   const tRef = useRef<Dict>(t);
   tRef.current = t;
-
   settingsRef.current = settings;
   sessionsRef.current = sessions;
   currentIdRef.current = currentId;
-
   const current = useMemo(
     () => sessions.find((s) => s.id === currentId) ?? null,
     [sessions, currentId],
   );
   const segments = current?.segments ?? [], lastSeg = segments.length ? segments[segments.length - 1] : null;
   const archiveEnabled = settings ? assistantRecordingEnabled(settings.assistant) : false;
-
   const patchSession = useCallback((id: string, fn: (s: StoredSession) => StoredSession) => {
     setSessions((list) => list.map((s) => (s.id === id ? fn(s) : s)));
   }, []);
-
   /** current session's dual-slot material (resume / JD / rolling memo) */
   const currentMaterial = useCallback((): { resume?: string; jd?: string; memo?: string } => {
     const s = sessionsRef.current.find((x) => x.id === currentIdRef.current);
@@ -100,7 +94,6 @@ export function App() {
       memo: s?.memo || undefined,
     });
   }, []);
-
   /** P1-6: ask main to warm the DeepSeek prefix cache for the current material */
   const prewarm = useCallback(
     (immediate: boolean) => {
@@ -109,7 +102,6 @@ export function App() {
     },
     [currentMaterial],
   );
-
   const cancelAnswerState = useCallback((requestId: string) => {
     setSessions((list) => applyAnswerEvent(list, { requestId, kind: 'cancelled' }));
     forcePersistUntilRef.current = Date.now() + 50;
@@ -393,10 +385,16 @@ export function App() {
   }, [settings, prewarm]);
 
   const setAssistantMode = useCallback(async (mode: AssistantMode) => {
-    const updated = await window.mc.setSettings({ assistant: { mode } });
+    setSettings(await window.mc.setSettings({ assistant: { mode } }));
     assistant.stopSpeaking();
-    setSettings(updated);
   }, [assistant.stopSpeaking]);
+  const toggleContinuousAnswer = useCallback(async () => {
+    if (!settings) return;
+    const continuousAnswerEnabled = !settings.assistant.continuousAnswerEnabled;
+    const updated = await window.mc.setSettings({ assistant: { continuousAnswerEnabled } });
+    if (!updated.assistant.continuousAnswerEnabled) assistant.stopSpeaking();
+    setSettings(updated);
+  }, [assistant.stopSpeaking, settings]);
   const refreshAudioApps = useCallback(() => {
     if (window.mc.platform !== 'darwin') return;
     void window.mc
@@ -570,7 +568,9 @@ export function App() {
           sessions={sessions}
           currentId={currentId}
           turns={current?.turns ?? []}
+          continuous={settings?.assistant.continuousAnswerEnabled ?? false}
           answerLang={settings?.llm.answerLang ?? 'chinese'}
+          onToggleContinuous={() => void toggleContinuousAnswer()}
           onToggleAnswerLang={() => void toggleAnswerLang()}
           onSwitch={setCurrentId}
           onNew={createSession}

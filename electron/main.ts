@@ -40,6 +40,7 @@ import { registerCaptureIpc } from './ipc/captureIpc';
 import { registerPrewarmController } from './llm/prewarmController';
 import { registerSettingsIpc } from './ipc/settingsIpc';
 import { registerWorkspaceIpc } from './ipc/workspaceIpc';
+import { registerSpeechIpc } from './ipc/speechIpc';
 
 const MODEL_ID = 'onnx-community/whisper-large-v3-turbo-ONNX';
 
@@ -391,6 +392,7 @@ function bootstrap(): void {
       registerHotkeys,
     });
     registerWorkspaceIpc({ knowledge, sessions: sessionStore, strings: T });
+    registerSpeechIpc();
     registerRegionIpc({
       getWindow: () => win,
       settings,

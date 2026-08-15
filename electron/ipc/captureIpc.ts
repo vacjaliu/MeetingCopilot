@@ -1,6 +1,6 @@
 import { dialog, ipcMain, shell } from 'electron';
 import { mkdirSync } from 'fs';
-import type { AssistantMode, AudioSourceRef, RecordingEvent, RecordingInfo, TranscriptAuditRequest, TranscriptAuditResult } from '../../shared/protocol';
+import type { AssistantMode, AudioSourceRef, PcmDestinations, RecordingEvent, RecordingInfo, TranscriptAuditRequest, TranscriptAuditResult } from '../../shared/protocol';
 import { assistantCaptureInputs, assistantRecordingEnabled } from '../../shared/assistantInteraction';
 import { IPC } from '../../shared/protocol';
 import { AppAudioCaptureHost } from '../appAudioCaptureHost';
@@ -21,10 +21,10 @@ export interface CaptureIpcDependencies {
 
 /** Audio capture and archive IPC share one boundary because every PCM frame is fanned out to both. */
 export function registerCaptureIpc(deps: CaptureIpcDependencies): void {
-  ipcMain.on(IPC.capturePcm, (_event, buffer: ArrayBuffer, captureTs: number, channel: 'them' | 'me', source?: AudioSourceRef) => {
+  ipcMain.on(IPC.capturePcm, (_event, buffer: ArrayBuffer, captureTs: number, channel: 'them' | 'me', source?: AudioSourceRef, destinations?: PcmDestinations) => {
     const role = channel === 'me' ? 'me' : 'them';
-    deps.recorder.writePcm(role, buffer, captureTs, source, source?.inputId);
-    deps.asr.sendPcm(buffer, captureTs, role, source);
+    if (destinations?.recording !== false) deps.recorder.writePcm(role, buffer, captureTs, source, source?.inputId);
+    if (destinations?.asr !== false) deps.asr.sendPcm(buffer, captureTs, role, source);
   });
   ipcMain.handle(IPC.audioAppsList, async () => deps.appAudioLister.listApps());
   ipcMain.handle(IPC.appAudioStart, async (_event, input: { inputId: string; bundleId: string; name: string; label: string; role: 'them' | 'me' }) => {

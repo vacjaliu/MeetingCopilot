@@ -56,6 +56,7 @@ export function useSettingsDraft(
   const [hookPrompt, setHookPrompt] = useState(settings.recording.codexHook?.prompt ?? '');
   const [audioInputs, setAudioInputs] = useState<AudioInputConfig[]>(settings.audio.inputs);
   const [assistantMode, setAssistantMode] = useState<AssistantMode>(settings.assistant.mode);
+  const [continuousAnswerEnabled, setContinuousAnswerEnabled] = useState(settings.assistant.continuousAnswerEnabled);
   const [voiceMicrophoneInputId, setVoiceMicrophoneInputId] = useState(
     settings.assistant.voiceMicrophoneInputId
       ?? settings.audio.inputs.find((input) => input.enabled && input.kind === 'microphone')?.id
@@ -132,6 +133,7 @@ export function useSettingsDraft(
         audio: { inputs: audioInputs },
         assistant: {
           mode: assistantMode,
+          continuousAnswerEnabled,
           voiceMicrophoneInputId: selectedVoiceMicrophoneId,
           voiceRecordingEnabled,
           meetingRecordingEnabled,
@@ -163,7 +165,8 @@ export function useSettingsDraft(
     codexReuseThread, setCodexReuseThread, codexModel, setCodexModel,
     codexReasoningEffort, setCodexReasoningEffort, recordingDir, setRecordingDir,
     hookEnabled, setHookEnabled, hookPrompt, setHookPrompt, audioInputs, setAudioInputs,
-    assistantMode, setAssistantMode, voiceReplyEnabled, setVoiceReplyEnabled,
+    assistantMode, setAssistantMode, continuousAnswerEnabled, setContinuousAnswerEnabled,
+    voiceReplyEnabled, setVoiceReplyEnabled,
     voiceMicrophoneInputId, setVoiceMicrophoneInputId,
     voiceRecordingEnabled, setVoiceRecordingEnabled,
     meetingRecordingEnabled, setMeetingRecordingEnabled,

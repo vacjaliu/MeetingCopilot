@@ -93,6 +93,8 @@ export type KbSlot = 'resume' | 'jd';
 
 export interface AssistantSettings {
   mode: AssistantMode;
+  /** master gate for automatic/suggested answers in either assistant mode */
+  continuousAnswerEnabled: boolean;
   /** configured microphone input used exclusively by voice mode */
   voiceMicrophoneInputId?: string;
   /** voice mode keeps text but does not archive PCM unless explicitly enabled */
@@ -110,6 +112,18 @@ export interface AssistantSettings {
   voiceRate: number;
   voicePitch: number;
   voiceVolume: number;
+}
+
+/** Select which independent consumers receive a captured PCM frame. */
+export interface PcmDestinations {
+  asr?: boolean;
+  recording?: boolean;
+}
+
+export interface SystemSpeechRequest {
+  text: string;
+  lang: AnswerLang;
+  rate: number;
 }
 
 export interface RecordingSettings {

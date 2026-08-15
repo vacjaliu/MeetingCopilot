@@ -17,6 +17,7 @@ export const IPC = {
   audioAppsList: 'audio:apps-list',
   appAudioStart: 'audio:app-start',
   appAudioStop: 'audio:app-stop',
+  systemSpeechSynthesize: 'audio:system-speech-synthesize',
   asrEvent: 'asr:event',
   asrReplay: 'asr:replay',
   settingsGet: 'settings:get',

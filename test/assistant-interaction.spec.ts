@@ -46,6 +46,7 @@ describe('assistant interaction policy', () => {
 
   it('separates voice and meeting capture/archive policy', () => {
     const assistant = { ...assistantDefaults(), voiceMicrophoneInputId: 'mic-headset' };
+    expect(assistant.continuousAnswerEnabled).toBe(false);
     const inputs = [
       { id: 'system', kind: 'system' as const, label: '系统', role: 'them' as const, enabled: true },
       { id: 'mic-default', kind: 'microphone' as const, label: '内建麦克风', role: 'me' as const, enabled: true },
